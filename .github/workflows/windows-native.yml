@@ -21,5 +21,18 @@ jobs:
         run: cargo test --locked --manifest-path clients/Cargo.toml -p freefall-windows
       - name: Test shared core
         run: cargo test --locked --manifest-path clients/Cargo.toml -p freefall-client-core --lib
-      - name: Build Windows client
-        run: cargo build --locked --release --manifest-path clients/Cargo.toml -p freefall-windows
+      - name: Check protocol
+        run: cargo test --locked --manifest-path clients/Cargo.toml -p freefall-client-core --test spec
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Package per-user Windows preview
+        run: ./clients/windows/package.ps1
+      - name: Install, run authenticated offline fixture, uninstall
+        run: ./clients/windows/verify.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: FreefallPreview-x64
+          path: dist/FreefallPreview-x64.exe
+          if-no-files-found: error
+          retention-days: 7

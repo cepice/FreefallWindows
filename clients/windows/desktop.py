@@ -1,0 +1,220 @@
+"""One private loopback brain per desktop request, with a Rust capture child."""
+import asyncio
+import hmac
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+
+from websockets.asyncio.server import serve
+
+from freefall.config import Config, DEFAULT_KEY_ENVS
+from freefall.server import Hub
+
+FROZEN = getattr(sys, "frozen", False)
+ROOT = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parents[1] / "target/debug"
+CLIENT = ROOT / ("freefall-windows.exe" if os.name == "nt" else "freefall-windows")
+FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+MODELS = ("fake:demo", Config().provider, "openai:gpt-4.1", "gemini:gemini-2.5-flash",
+          "anthropic:claude-sonnet-4-5", "ollama:llava", "lmstudio:local-model")
+
+
+def authorized(token, headers):
+    values = headers.get_all("Authorization")
+    return len(values) == 1 and hmac.compare_digest(values[0].encode(), f"Bearer {token}".encode())
+
+
+async def request(source, model, prompt, directory):
+    demo = model == "fake:demo"
+    cfg = Config(provider=model, decider="fake" if demo else "local", data_dir=str(directory))
+    token = secrets.token_hex(32)
+    hub = Hub(cfg)
+
+    async def accept(ws):
+        if not authorized(token, ws.request.headers):
+            await ws.close(1008, "Unauthorized")
+            return
+        await hub.websocket(ws)
+
+    async with serve(accept, "127.0.0.1", 0, origins=[None], max_size=8 << 20) as server:
+        port = server.sockets[0].getsockname()[1]
+        child = await asyncio.create_subprocess_exec(
+            str(CLIENT), "--desktop", source, f"ws://127.0.0.1:{port}/v1/session",
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            creationflags=FLAGS, env={k: os.environ[k] for k in ("SystemRoot", "TEMP", "TMP") if k in os.environ})
+        try:
+            output, error = await asyncio.wait_for(
+                child.communicate(f"{token}\n{prompt}\n".encode()), 45)
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
+        if child.returncode:
+            raise RuntimeError(error.decode(errors="replace").strip())
+        return output.decode(errors="replace").strip()
+
+
+async def smoke():
+    with tempfile.TemporaryDirectory() as directory:
+        result = await request("fixture", "fake:demo", "show me a dry run", directory)
+        if "ok=true" not in result or "say:" not in result or "session " not in result or "timed out" in result or "ok=false" in result:
+            raise RuntimeError(result)
+        return result
+
+
+async def desktop():
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+    import win32cred
+    import win32gui
+
+    root = tk.Tk()
+    root.title("Freefall   /   Windows preview")
+    root.minsize(630, 510)
+    panel = ttk.Frame(root, padding=22)
+    panel.pack(fill="both", expand=True)
+    panel.columnconfigure(0, weight=1)
+    panel.rowconfigure(10, weight=1)
+    ttk.Label(panel, text="Freefall", font=("Segoe UI", 22, "bold")).grid(row=0, sticky="w")
+    ttk.Label(panel, text="DRY RUN    •    Input disabled").grid(row=0, column=1)
+    status = tk.StringVar(value="Idle • No capture")
+    ttk.Label(panel, textvariable=status, wraplength=560).grid(row=1, columnspan=2, sticky="w", pady=8)
+    ttk.Label(panel, text="Capture source").grid(row=2, sticky="w")
+    source = ttk.Combobox(panel, state="readonly")
+    source.grid(row=3, sticky="ew", pady=5)
+    sources = []
+
+    def refresh():
+        labels = ["Offline fixture", "Entire primary display"]
+        sources[:] = ["fixture", "primary"]
+        try:
+            keys = subprocess.check_output([CLIENT, "--desktop", "list"], creationflags=FLAGS,
+                                           timeout=4, text=True).splitlines()
+            for key in keys:
+                hwnd, pid, _ = key.split(":")
+                try:
+                    title = win32gui.GetWindowText(int(hwnd))
+                except OSError:
+                    continue
+                if title and int(pid) != os.getpid():
+                    sources.append(key)
+                    labels.append(f"{title[:65]}  [{pid} / {hwnd}]")
+        except (OSError, subprocess.SubprocessError):
+            status.set("Window discovery failed. Check the client installation.")
+        source.configure(values=labels)
+        source.current(0)
+
+    reload_btn = ttk.Button(panel, text="Refresh windows", command=refresh)
+    reload_btn.grid(row=3, column=1, padx=8)
+    ttk.Label(panel, text="Model   •   vendor:model").grid(row=4, sticky="w")
+    model = ttk.Combobox(panel, values=MODELS)
+    model.grid(row=5, sticky="ew", pady=5)
+    model.current(0)
+
+    def credential():
+        from tkinter.simpledialog import askstring
+        vendor = model.get().partition(":")[0]
+        if vendor not in DEFAULT_KEY_ENVS:
+            messagebox.showinfo("Freefall", "Choose a cloud provider first.")
+            return
+        key = askstring(vendor, "API key for Windows Credential Manager", show="*")
+        if key:
+            win32cred.CredWrite(dict(Type=1, TargetName="Freefall/" + vendor, UserName=vendor,
+                                     CredentialBlob=key.encode("utf-16-le"), Persist=2), 0)
+
+    save = ttk.Button(panel, text="Save API key", command=credential)
+    save.grid(row=5, column=1)
+    ttk.Label(panel, text="Task").grid(row=6, sticky="w")
+    prompt = ttk.Entry(panel)
+    prompt.insert(0, "Describe what you see")
+    prompt.grid(row=7, columnspan=2, sticky="ew", pady=5)
+    output = tk.Text(panel, height=9, wrap="word", font=("Segoe UI", 10), state="disabled")
+    output.grid(row=10, columnspan=2, sticky="nsew", pady=8)
+    task = None
+    closing = False
+
+    async def run(src, name, text):
+        vendor = name.partition(":")[0]
+        env = DEFAULT_KEY_ENVS.get(vendor, [None])[0]
+        added = False
+        try:
+            if env and not os.getenv(env):
+                try:
+                    stored = win32cred.CredRead("Freefall/" + vendor, 1)
+                except Exception:
+                    raise RuntimeError(f"Save a key for {vendor} or set {env}.") from None
+                os.environ[env] = stored["CredentialBlob"].decode("utf-16-le")
+                added = True
+            with tempfile.TemporaryDirectory() as directory:
+                result = await request(src, name, text, directory)
+        except asyncio.CancelledError:
+            result = "Stopped."
+        except RuntimeError as exc:
+            result = str(exc)
+        except Exception as exc:
+            result = f"Session failed ({type(exc).__name__}). Check the model and client installation."
+        finally:
+            if added:
+                os.environ.pop(env, None)
+        output.configure(state="normal")
+        output.delete("1.0", "end")
+        output.insert("end", result)
+        output.configure(state="disabled")
+
+    def start():
+        nonlocal task
+        name, text = model.get().strip(), prompt.get().strip()
+        src = sources[source.current()]
+        if not text or not name.partition(":")[2] or name.partition(":")[0] not in {
+                "openrouter", "openai", "gemini", "anthropic", "ollama", "lmstudio", "fake"}:
+            messagebox.showerror("Freefall", "Enter a task and supported vendor:model.")
+            return
+        label = f"{source.get()} → {name}"
+        if src != "fixture" or name != "fake:demo":
+            if not messagebox.askokcancel("Confirm sharing", f"{label}\n\nShare the task and repeated screenshots for this run? Visible secrets may be included."):
+                return
+        status.set("Running • " + label)
+        for widget in controls:
+            widget.configure(state="disabled")
+        stop.configure(state="normal")
+        task = asyncio.create_task(run(src, name, text))
+
+    def cancel():
+        if task and not task.done():
+            task.cancel()
+            stop.configure(state="disabled")
+            status.set("Stopping…")
+
+    def close():
+        nonlocal closing
+        closing = True
+        cancel()
+
+    begin = ttk.Button(panel, text="Run dry run", command=start)
+    begin.grid(row=8, sticky="ew", pady=7)
+    stop = ttk.Button(panel, text="Stop", command=cancel, state="disabled")
+    stop.grid(row=8, column=1)
+    controls = (begin, source, model, prompt, reload_btn, save)
+    root.protocol("WM_DELETE_WINDOW", close)
+    refresh()
+    while not closing or task:
+        root.update()
+        await asyncio.sleep(.02)
+        if task and task.done():
+            task = None
+            status.set("Idle • No capture")
+            stop.configure(state="disabled")
+            for widget in controls:
+                widget.configure(state="readonly" if widget == source else "normal")
+    root.destroy()
+
+
+if __name__ == "__main__":
+    if "--smoke" in sys.argv:
+        response = asyncio.run(smoke())
+        if sys.stdout:
+            print(response)
+    else:
+        asyncio.run(desktop())

@@ -12,6 +12,8 @@
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
 </p>
 
+**Windows 10 and 11** · [Experimental desktop preview, build and limitations](clients/windows/README.md)
+
 <p align="center"><b>The #1 open-source alternative to OpenAI Skydive. Talk, it clicks.</b></p>
 
 <p align="center">
@@ -369,7 +371,7 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 **The app says it cannot find its brain.** Run `make app` in the Freefall folder (it records where the brain lives), then click Retry. `make doctor` explains anything else that is missing.
 
-**Windows or Linux?** Not yet. Freefall is macOS 14 or later.
+**Windows or Linux?** See the [Windows dry-run preview](clients/windows/README.md) and [Linux client status](clients/MONOREPO.md).
 
 ## Roadmap
 

@@ -1,0 +1,14 @@
+# On a disposable Windows CI runner only. Never operate on a user's installed copy.
+$ErrorActionPreference = 'Stop'
+function Invoke-CheckedProgram($File, $Arguments) {
+    $process = Start-Process -FilePath $File -ArgumentList $Arguments -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "$File exited with $($process.ExitCode)" }
+}
+$dir = Join-Path $env:RUNNER_TEMP ("Freefall smoke " + [guid]::NewGuid())
+Invoke-CheckedProgram 'dist\FreefallPreview-x64.exe' "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`""
+try {
+    Invoke-CheckedProgram "$dir\Freefall.exe" '--smoke'
+} finally {
+    Invoke-CheckedProgram "$dir\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+}
+if (Test-Path $dir) { throw "Files remain under $dir" }
