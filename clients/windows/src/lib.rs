@@ -17,3 +17,5 @@ pub fn real_backends() -> Result<Backends, String> {
 
 #[cfg(windows)]
 pub mod capture;
+#[cfg(windows)]
+pub mod structure;

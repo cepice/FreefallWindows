@@ -13,14 +13,20 @@ mod native {
     use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 
     struct Disabled;
-    impl Accessibility for Disabled {
+    struct Structure(Option<NativeWindow>);
+    impl Accessibility for Structure {
         fn tree(
             &mut self,
-            _: TargetBinding,
-            _: [f64; 4],
-            _: [u32; 2],
+            target: TargetBinding,
+            region: [f64; 4],
+            frame: [u32; 2],
         ) -> Result<Vec<AxNode>, String> {
-            Ok(vec![])
+            freefall_windows::structure::tree(
+                self.0.as_ref().ok_or("Missing window")?,
+                target,
+                region,
+                frame,
+            )
         }
         fn act(
             &mut self,
@@ -28,7 +34,7 @@ mod native {
             _: &AxElement,
             _: &AxAction,
         ) -> Result<&'static str, String> {
-            Err("UI Automation disabled".into())
+            Err("UI Automation actions disabled".into())
         }
     }
     impl Input for Disabled {
@@ -62,7 +68,7 @@ mod native {
         let backends = Backends {
             capture: Box::new(Source::open(window)?),
             probe: Box::new(WindowsProcessProbe),
-            ax: Box::new(Disabled),
+            ax: Box::new(Structure(window)),
             input: Box::new(Disabled),
         };
         Ok((backends, window.map(|w| w.owner)))

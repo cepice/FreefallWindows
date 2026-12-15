@@ -34,7 +34,7 @@ pub struct Source {
     session: GraphicsCaptureSession,
 }
 
-fn validate(w: &NativeWindow) -> Result<(), String> {
+pub(crate) fn validate(w: &NativeWindow) -> Result<(), String> {
     if native_windows()?
         .iter()
         .any(|now| now.hwnd == w.hwnd && now.owner == w.owner && now.rect == w.rect)
