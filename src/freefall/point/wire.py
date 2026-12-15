@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from dataclasses import dataclass
 from typing import Any
 
@@ -68,8 +69,9 @@ def pack(kind: str, **fields: Any) -> bytes:
 
 
 def config(package_version: str) -> bytes:
+    platform = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
     return pack("config", protocol_version=PROTOCOL_VERSION, package_version=package_version,
-                platform="macos", features=[])
+                platform=platform, features=[])
 
 
 def view(display: Rect, wanted: Rect) -> bytes:

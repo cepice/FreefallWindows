@@ -557,3 +557,11 @@ def test_mcp_point_tool_quotes_the_instruction():
     parsed = parse_line(args["lines"][0])
     assert parsed.verb == "point" and parsed.args["text"] == 'Click "Apply" \\ now'
     assert json.dumps(args)  # plain data over the control channel
+
+
+@pytest.mark.parametrize("host, expected", [("win32", "windows"), ("darwin", "macos"), ("linux", "linux")])
+def test_config_reports_the_host_platform(monkeypatch, host, expected):
+    from freefall.point import wire
+
+    monkeypatch.setattr(wire.sys, "platform", host)
+    assert msgpack.unpackb(wire.config("fixture"), raw=False)["platform"] == expected
