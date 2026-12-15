@@ -51,11 +51,21 @@ pub struct WsTransport {
 
 impl WsTransport {
     pub fn connect(url: &str, timeout: Duration) -> Result<Self, String> {
+        Self::authenticated(url, timeout, None)
+    }
+
+    pub fn authenticated(url: &str, timeout: Duration, token: Option<&str>) -> Result<Self, String> {
+        use tungstenite::client::IntoClientRequest;
         let addr = loopback_addr(url)?;
+        let mut request = url.into_client_request().map_err(|e| e.to_string())?;
+        if let Some(token) = token {
+            let bearer = format!("Bearer {token}").parse().map_err(|_| "invalid session token")?;
+            request.headers_mut().insert("Authorization", bearer);
+        }
         let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot reach the brain: {e}"))?;
         stream.set_nodelay(true).ok();
         stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-        let (ws, _resp) = tungstenite::client::client(url, stream).map_err(|e| format!("handshake failed: {e}"))?;
+        let (ws, _resp) = tungstenite::client::client(request, stream).map_err(|e| format!("handshake failed: {e}"))?;
         Ok(WsTransport { ws })
     }
 }

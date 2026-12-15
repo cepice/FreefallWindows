@@ -92,12 +92,25 @@ pub fn main(client_name: &str, real: fn() -> Result<Backends, String>) -> i32 {
 
 /// Connect, send one request, answer the brain until the task ends or time is up.
 pub fn run(client_name: &str, a: &Args, backends: Backends) -> Result<Vec<String>, String> {
-    let mut cfg = ClientConfig::new(client_name);
-    cfg.mode = a.mode;
-    if let Some(name) = &a.private {
-        cfg.scope = CaptureScope::Private { display: 1, binding: FAKE_TARGET, name: name.clone() };
+    if !a.fake && a.private.is_some() {
+        return Err("native private capture requires a bound window".into());
     }
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
+    run_session(client_name, a, backends, t, a.private.as_ref().map(|_| FAKE_TARGET))
+}
+
+/// The desktop launcher supplies a verified binding and authenticated connection.
+pub fn run_session(client_name: &str, a: &Args, backends: Backends, t: WsTransport,
+                   binding: Option<TargetBinding>) -> Result<Vec<String>, String> {
+    let mut cfg = ClientConfig::new(client_name);
+    cfg.mode = a.mode;
+    match (&a.private, binding) {
+        (Some(name), Some(binding)) => {
+            cfg.scope = CaptureScope::Private { display: 1, binding, name: name.clone() };
+        }
+        (None, None) => {}
+        _ => return Err("capture binding mismatch".into()),
+    }
     let mut c = Client::new(cfg, t, backends);
     let created = c.start(Duration::from_secs(5))?;
     let mut out = vec![format!("session {} with {}", created.session, created.brain)];

@@ -1,17 +1,5 @@
-//! Freefall client for Windows.
-//!
-//! The session, protocol, safety and privacy rules come from
-//! `freefall-client-core`. This crate adds the Windows backends:
-//!
-//! - capture: Windows.Graphics.Capture. Full screen: one monitor item.
-//!   Private mode: one item per top-level window of the bound process
-//!   (pid plus creation time), composited and masked; no window, no frame.
-//! - accessibility: UI Automation, scoped to the target's windows ([`uia`]).
-//! - input: UIA patterns (Invoke, Value, Focus) on the target in background
-//!   mode, without the pointer; SendInput ([`keys`]) only in drive mode.
-//!
-//! The real backends are not built yet: [`real_backends`] says so, and the
-//! binary runs with `--fake` until they are.
+//! Windows desktop capture and offline CLI fixtures. Native sessions are
+//! launched separately so the headless CLI cannot accidentally share pixels.
 
 pub mod keys;
 #[cfg(windows)]
@@ -22,7 +10,10 @@ use freefall_client_core::backend::Backends;
 
 pub const CLIENT_NAME: &str = "freefall-windows/0.1";
 
-/// The Windows backends. Not built yet: the Windows client's first task.
+/// Ordinary CLI invocations have no desktop disclosure flow.
 pub fn real_backends() -> Result<Backends, String> {
-    Err("the real Windows backends are not built yet; run with --fake".into())
+    Err("use the desktop launcher or run with --fake".into())
 }
+
+#[cfg(windows)]
+pub mod capture;
