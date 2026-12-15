@@ -41,3 +41,37 @@ def test_release_discards_late_audio_and_closes_microphone():
 
     assert asyncio.run(desktop["record"](samples(), released)) == b"first"
     assert closed == [True]
+
+
+def test_only_one_authenticated_session_can_claim_the_token():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    async def check():
+        hub = SimpleNamespace(websocket=AsyncMock())
+        accept = desktop["single_session"]("secret", hub)
+
+        def connection(path="/v1/session", token="secret"):
+            headers = Headers({"Authorization": f"Bearer {token}"})
+            return SimpleNamespace(request=SimpleNamespace(path=path, headers=headers), close=AsyncMock())
+
+        for rejected in (connection("/wrong"), connection(token="wrong")):
+            await accept(rejected)
+            rejected.close.assert_awaited_once_with(1008, "Unauthorized")
+        first, replay = connection(), connection()
+        await asyncio.gather(accept(first), accept(replay))
+        hub.websocket.assert_awaited_once_with(first)
+        first.close.assert_not_awaited()
+        replay.close.assert_awaited_once_with(1008, "Unauthorized")
+
+    asyncio.run(check())
+
+
+def test_already_released_does_not_open_microphone():
+    async def samples():
+        pytest.fail("microphone opened after release")
+        yield b"", 16000
+
+    released = asyncio.Event()
+    released.set()
+    assert asyncio.run(desktop["record"](samples(), released)) == b""

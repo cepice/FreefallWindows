@@ -27,18 +27,28 @@ def authorized(token, headers):
     return len(values) == 1 and hmac.compare_digest(values[0].encode(), f"Bearer {token}".encode())
 
 
+def single_session(token, hub):
+    """Claim the token once on the server event loop, before yielding control."""
+    claimed = False
+
+    async def accept(ws):
+        nonlocal claimed
+        if claimed or ws.request.path != "/v1/session" or not authorized(token, ws.request.headers):
+            await ws.close(1008, "Unauthorized")
+            return
+        claimed = True
+        await hub.websocket(ws)
+
+    return accept
+
+
 async def request(source, model, prompt, directory):
     demo = model == "fake:demo"
     cfg = Config(provider=model, decider="fake" if demo else "local", data_dir=str(directory))
     token = secrets.token_hex(32)
     hub = Hub(cfg)
 
-    async def accept(ws):
-        if not authorized(token, ws.request.headers):
-            await ws.close(1008, "Unauthorized")
-            return
-        await hub.websocket(ws)
-
+    accept = single_session(token, hub)
     async with serve(accept, "127.0.0.1", 0, origins=[None], max_size=8 << 20) as server:
         port = server.sockets[0].getsockname()[1]
         child = await asyncio.create_subprocess_exec(
@@ -256,6 +266,13 @@ async def desktop(check_ui=False):
     talk.bind("<ButtonPress-1>", dictate)
     root.bind_all("<ButtonRelease-1>", lambda event: released.set())
     root.bind("<Unmap>", lambda event: released.set())
+
+    def check_focus():
+        # Switching focus between controls inside this window is harmless.
+        if root.focus_displayof() is None:
+            released.set()
+
+    root.bind("<FocusOut>", lambda event: root.after_idle(check_focus))
     controls = (begin, source, model, prompt, reload_btn, save, talk)
     root.protocol("WM_DELETE_WINDOW", close)
     if check_ui:
