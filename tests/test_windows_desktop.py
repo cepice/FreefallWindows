@@ -115,3 +115,46 @@ def test_dexter_private_session(monkeypatch):
     pointer = session.pointer()
     assert isinstance(pointer, DexterPointer)
     assert pointer.url == desktop["DEXTER_URL"]
+
+
+def test_escape_stop_requires_two_distinct_presses_in_one_second():
+    stop = desktop["EscapeStop"]()
+    assert not stop.observe(True, 0)  # held before the session
+    assert not stop.observe(False, .01)
+    assert not stop.observe(True, .05)
+    assert not stop.observe(True, .3)
+    assert not stop.observe(False, .5)
+    assert not stop.observe(True, 1.1)  # first press expired
+    assert not stop.observe(False, 1.3)
+    assert stop.observe(True, 2.0)
+    assert not stop.observe(True, 2.1)
+
+
+def test_escape_stop_does_not_share_history_between_tasks():
+    for _ in range(2):
+        stop = desktop["EscapeStop"]()
+        assert not stop.observe(False, 0)
+        assert not stop.observe(True, .1)
+
+
+def test_stop_terminates_and_reaps_capture_child(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock, Mock
+
+    async def simulate():
+        started = asyncio.Event()
+
+        async def communicate(data):
+            started.set()
+            await asyncio.Future()
+
+        child = Mock(returncode=None, communicate=communicate, wait=AsyncMock())
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=child))
+        request = asyncio.create_task(desktop["request"]("fixture", "fake:demo", "test", tmp_path))
+        await asyncio.wait_for(started.wait(), 2)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        child.kill.assert_called_once_with()
+        child.wait.assert_awaited_once_with()
+
+    asyncio.run(simulate())

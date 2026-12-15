@@ -120,12 +120,36 @@ async def record(chunks, released):
     return bytes(pcm)
 
 
+class EscapeStop:
+    """Observe only Escape during a running preview. Never count held-key repeats."""
+
+    def __init__(self):
+        self.down = True  # Require release of any key held before the run.
+        self.first = None
+
+    def observe(self, down, now):
+        pressed = down and not self.down
+        self.down = down
+        if not pressed:
+            return False
+        if self.first is not None and 0 <= now - self.first <= 1:
+            self.first = None
+            return True
+        self.first = now
+        return False
+
+
 async def desktop(check_ui=False):
     import tkinter as tk
     from tkinter import messagebox, ttk
+    import win32api
+    import win32con
     import win32cred
     import win32gui
 
+    # Resolve the Win32 entry point during the installed UI smoke test too.
+    read_key_state = win32api.GetAsyncKeyState
+    escape_key = win32con.VK_ESCAPE
     root = tk.Tk()
     root.title("Freefall   /   Windows preview")
     root.minsize(670, 550)
@@ -208,6 +232,7 @@ async def desktop(check_ui=False):
     output.grid(row=11, columnspan=2, sticky="nsew", pady=8)
     task = None
     closing = False
+    escape = None
 
     released = asyncio.Event()
 
@@ -296,7 +321,7 @@ async def desktop(check_ui=False):
         task = asyncio.create_task(run(src, name, text, pointer))
 
     def cancel():
-        if task and not task.done():
+        if task and not task.done() and not task.cancelling():
             task.cancel()
             stop.configure(state="disabled")
             status.set("Stopping…")
@@ -332,8 +357,19 @@ async def desktop(check_ui=False):
     refresh()
     while not closing or task:
         root.update()
-        await asyncio.sleep(.02)
+        if task and not task.done() and not task.cancelling():
+            if escape is None:
+                escape = EscapeStop()
+            try:
+                down = bool(read_key_state(escape_key) & 0x8000)
+            except win32api.error:
+                cancel()
+            else:
+                if escape.observe(down, asyncio.get_running_loop().time()):
+                    cancel()
+        await asyncio.sleep(.01 if task else .02)
         if task and task.done():
+            escape = None
             task = None
             status.set("Idle - No capture")
             stop.configure(state="disabled")

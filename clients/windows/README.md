@@ -35,17 +35,20 @@ The CI-only verify script performs a real installation on a disposable runner.
   the disclosure. Titles stay in the local picker. The prompt and repeated screenshots can
   reach the selected model, including **visible passwords and other sensitive information**.
   The desktop brain uses a local decider and an authenticated, ephemeral loopback session.
-  Stop ends the session. Previously transmitted data cannot be recalled.
+  Use **Stop** or press and release **Esc twice within one second** to cancel a running
+  preview or dictation. The launcher samples only Escape during a task, even when another
+  app has focus. Very short taps, a blocked UI or a secure desktop can prevent detection.
+  Previously transmitted data cannot be recalled.
 - Private capture uses one Windows Graphics Capture item bound to HWND, PID and creation time.
   It stops on detected geometry or owner changes. Moving, resizing, minimizing or closing the
   window can end the run. There is no desktop fallback. Multiple windows and secondary
   monitor selection are pending.
 - For dictation select OpenAI or Gemini, hold the dictation button and release to stop (30 s maximum). Confirm transcription before audio leaves the computer, then review the text. OpenAI uses gpt-4o-mini-transcribe, Gemini uses gemini-2.5-flash. Hardware validation is pending.
 - Private mode reads control roles, bounds and enabled state through UI Automation. It skips password subtrees and omits text values. The disclosure covers both screen pixels and control layout.
-- UI Automation actions, live input, global double-Esc and takeover detection are disabled.
+- UI Automation actions, live input and takeover detection are disabled.
   Dry-run refuses physical actions. Validate these safety features before enabling control.
 - On actual Windows 10 and 11, test only with disposable fixture windows. Check overlapping
-  foreign windows, PID reuse, transparency, DPI changes, monitor removal, Stop and app exit.
+  foreign windows, PID reuse, transparency, DPI changes, monitor removal, Stop, double Esc with another app focused and app exit.
   Verify installed startup and uninstall on clean systems before distribution.
 
 ## OpenCode
