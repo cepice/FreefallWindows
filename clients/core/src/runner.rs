@@ -17,7 +17,7 @@ use crate::fakes;
 use crate::privacy::{CaptureScope, TargetBinding};
 use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};
 use crate::session::{Client, ClientConfig};
-use crate::transport::WsTransport;
+use crate::transport::{Transport, WsTransport};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Args {
@@ -100,7 +100,7 @@ pub fn run(client_name: &str, a: &Args, backends: Backends) -> Result<Vec<String
 }
 
 /// The desktop launcher supplies a verified binding and authenticated connection.
-pub fn run_session(client_name: &str, a: &Args, backends: Backends, t: WsTransport,
+pub fn run_session(client_name: &str, a: &Args, backends: Backends, t: impl Transport,
                    binding: Option<TargetBinding>) -> Result<Vec<String>, String> {
     let mut cfg = ClientConfig::new(client_name);
     cfg.mode = a.mode;
@@ -114,7 +114,9 @@ pub fn run_session(client_name: &str, a: &Args, backends: Backends, t: WsTranspo
     let mut c = Client::new(cfg, t, backends);
     let created = c.start(Duration::from_secs(5))?;
     let mut out = vec![format!("session {} with {}", created.session, created.brain)];
-    c.capture_once()?;
+    if !c.capture_once()? {
+        return Err("No frame available. Check the selected window.".into());
+    }
     if let Some(text) = &a.text {
         c.send_text(text)?;
     }
@@ -122,13 +124,24 @@ pub fn run_session(client_name: &str, a: &Args, backends: Backends, t: WsTranspo
     let mut last_frame = Instant::now();
     let mut ended = a.text.is_none();
     while Instant::now() < deadline && !ended {
-        if let Some(BrainEvent::TaskUpdated(t)) = c.pump(Duration::from_millis(200))?
-            && matches!(t.state.as_str(), "done" | "stopped")
-        {
-            ended = true;
+        match c.pump(Duration::from_millis(200))? {
+            Some(BrainEvent::TaskUpdated(t)) if matches!(t.state.as_str(), "done" | "stopped") => {
+                ended = true;
+                break;
+            }
+            Some(BrainEvent::Error(_)) => return Err("The brain reported an error. Capture stopped.".into()),
+            _ => {}
+        }
+        if c.stopped() {
+            return Err("Session stopped.".into());
+        }
+        if Instant::now() >= deadline {
+            break;
         }
         if last_frame.elapsed() >= Duration::from_secs(1) {
-            c.capture_once()?;
+            if !c.capture_once()? {
+                return Err("Capture stopped. Check the selected window.".into());
+            }
             last_frame = Instant::now();
         }
     }

@@ -20,7 +20,7 @@ jobs:
       - name: Test Windows client
         run: cargo test --locked --manifest-path clients/Cargo.toml -p freefall-windows
       - name: Test shared core
-        run: cargo test --locked --manifest-path clients/Cargo.toml -p freefall-client-core --lib
+        run: cargo test --locked --manifest-path clients/Cargo.toml -p freefall-client-core --lib --test session_fake
       - name: Check protocol
         run: cargo test --locked --manifest-path clients/Cargo.toml -p freefall-client-core --test spec
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0

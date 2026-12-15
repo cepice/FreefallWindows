@@ -147,13 +147,38 @@ impl<T: Transport> Client<T> {
     }
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
+        if !self.target_available() {
+            return Err("session stopped".into());
+        }
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }
+
+    /// Check the process before reading pixels or accessibility data. A failed
+    /// identity check invalidates the entire session, including cached mappings.
+    fn target_available(&mut self) -> bool {
+        if self.stopped {
+            return false;
+        }
+        let binding = self.binding();
+        if !self.guard.allow(binding, self.b.probe.as_ref()) {
+            self.stop_for_privacy();
+            return false;
+        }
+        true
+    }
+
+    fn stop_for_privacy(&mut self) {
+        self.stopped = true;
+        self.frames.clear();
+        self.tables.clear();
+        self.last_table = None;
+        self.log.push(format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard")));
     }
 
     /// Capture and send one frame if the scope allows it, then the target's
     /// element table (Private mode). Returns whether a frame was sent.
     pub fn capture_once(&mut self) -> Result<bool, String> {
-        if self.stopped || self.guard.tripped().is_some() {
+        if !self.target_available() {
             return Ok(false);
         }
         let display = self.cfg.scope.display();
@@ -168,7 +193,7 @@ impl<T: Transport> Client<T> {
         };
         let frame = self.b.capture.grab(display, &plan)?;
         if !self.guard.allow(frame.owner, self.b.probe.as_ref()) {
-            self.log.push(format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard")));
+            self.stop_for_privacy();
             return Ok(false);
         }
         self.seq += 1;
@@ -231,9 +256,13 @@ impl<T: Transport> Client<T> {
 
     /// Receive and handle at most one message.
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
-        let text = match self.t.recv(timeout)? {
+        let incoming = self.t.recv(timeout).inspect_err(|_| self.stopped = true)?;
+        let text = match incoming {
             None | Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
-            Some(Incoming::Closed) => return Err("brain closed the session".into()),
+            Some(Incoming::Closed) => {
+                self.stopped = true;
+                return Err("brain closed the session".into());
+            }
             Some(Incoming::Text(t)) => t,
         };
         let event = BrainEvent::parse(&text)?;
@@ -255,13 +284,14 @@ impl<T: Transport> Client<T> {
                 self.send(ev::COMMAND_RESULTS, &CommandResults { results })?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                let approved = self.cfg.confirm == ConfirmPolicy::Approve && self.target_available();
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id: r.confirm_id.clone(), approved })?;
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
-                let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
+                let binding = if self.target_available() { self.binding() } else { None };
+                let (elements, frame) = match (binding, self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
                         (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
@@ -289,8 +319,8 @@ impl<T: Transport> Client<T> {
     }
 
     fn run(&mut self, c: &WireCommand) -> Result<Value, String> {
-        if self.stopped {
-            return Err("bad_command: stopped by the user".into());
+        if !self.target_available() {
+            return Err("bad_command: session stopped".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
         if !line.posts_input() {
@@ -355,6 +385,9 @@ impl<T: Transport> Client<T> {
                 AxAction::Insert(_) => "insert",
             };
             return Ok(json!({ "via": "dry-run", "planned": [format!("ax {verb} #{n}")], "element": read_back }));
+        }
+        if !self.target_available() {
+            return Err("stale_target".into());
         }
         let via = self.b.ax.act(target, &current, &action)?;
         Ok(json!({ "via": via, "element": read_back }))

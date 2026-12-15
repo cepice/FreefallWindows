@@ -170,7 +170,7 @@ fn private_capture_stops_for_good_when_the_pid_is_reused() {
     h.alive.borrow_mut().insert(APP.pid, APP.start_time);
     assert!(!c.capture_once().unwrap(), "latched");
     assert!(brain.idle(), "nothing sent after the guard tripped");
-    assert_eq!(*h.grabs.borrow(), 2);
+    assert_eq!(*h.grabs.borrow(), 1);
     assert!(c.log.iter().any(|l| l.contains("pid was reused")));
 }
 
@@ -198,4 +198,69 @@ fn client_state_never_names_another_app() {
     assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
     c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(APP)).unwrap();
     assert_eq!(brain.expect("client.state")["frontmost_app"], json!("FixtureApp"));
+}
+
+#[test]
+fn reused_process_cannot_receive_actions_or_supply_another_tree() {
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    assert!(c.capture_once().unwrap());
+    while !brain.idle() {}
+    let reads = h.ax_reads.borrow().len();
+    h.alive.borrow_mut().insert(APP.pid, 999);
+    brain.say("ax.query", json!({"query_id": "after-exit"}));
+    c.pump(T).unwrap();
+    let reply = brain.expect("ax.result");
+    assert_eq!(reply["elements"], json!([]));
+    assert!(reply["frame"].is_null());
+    assert_eq!(h.ax_reads.borrow().len(), reads);
+    assert!(c.stopped());
+    h.alive.borrow_mut().insert(APP.pid, APP.start_time);
+    let r = command(&mut brain, &mut c, json!([{
+        "cmd_id": "late", "line": "click 10 10", "frame_seq": 1, "mode": "background"
+    }]));
+    assert_eq!(r[0]["ok"], false);
+    assert!(h.posted.borrow().is_empty());
+    assert!(c.send_text("late").is_err());
+    assert!(!c.capture_once().unwrap());
+}
+
+#[test]
+fn disconnected_client_stops_before_another_grab() {
+    let (mut c, brain, h) = session(Mode::DryRun, true);
+    drop(brain);
+    assert!(c.pump(T).is_err());
+    assert!(c.stopped());
+    assert!(!c.capture_once().unwrap());
+    assert_eq!(*h.grabs.borrow(), 0);
+}
+
+#[test]
+fn runner_refuses_to_send_the_prompt_without_a_private_frame() {
+    use freefall_client_core::runner::{parse_args, run_session};
+    let (client, other) = mem_pair();
+    let mut brain = Brain(other);
+    let (backends, h) = fakes::backends(None);
+    h.alive.borrow_mut().insert(APP.pid, APP.start_time);
+    let args = parse_args(&["--private".into(), "Fixture".into(), "--text".into(), "hello".into()]).unwrap();
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let err = run_session("test", &args, backends, client, Some(APP)).unwrap_err();
+    assert!(err.contains("No frame"));
+    brain.expect("session.create");
+    assert_eq!(brain.0.recv(T).unwrap(), Some(Incoming::Closed));
+    assert_eq!(*h.grabs.borrow(), 0);
+}
+
+#[test]
+fn runner_ends_capture_when_the_brain_reports_an_error() {
+    use freefall_client_core::runner::{parse_args, run_session};
+    let (client, other) = mem_pair();
+    let mut brain = Brain(other);
+    let (backends, h) = fakes::backends(None);
+    let args = parse_args(&["--text".into(), "hello".into(), "--seconds".into(), "2".into()]).unwrap();
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    brain.say("error", json!({"code": "provider", "message": "sensitive details"}));
+    let err = run_session("test", &args, backends, client, None).unwrap_err();
+    assert!(err.contains("Capture stopped"));
+    assert!(!err.contains("sensitive details"));
+    assert_eq!(*h.grabs.borrow(), 1);
 }
