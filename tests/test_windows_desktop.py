@@ -25,3 +25,19 @@ def test_desktop_fixture():
     result = asyncio.run(desktop["smoke"]())
     assert "ok=true" in result
     assert "say:" in result
+
+
+def test_release_discards_late_audio_and_closes_microphone():
+    released = asyncio.Event()
+    closed = []
+
+    async def samples():
+        try:
+            yield b"first", 16000
+            released.set()
+            yield b"late", 16000
+        finally:
+            closed.append(True)
+
+    assert asyncio.run(desktop["record"](samples(), released)) == b"first"
+    assert closed == [True]

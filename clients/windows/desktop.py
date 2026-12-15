@@ -1,5 +1,6 @@
 """One private loopback brain per desktop request, with a Rust capture child."""
 import asyncio
+from contextlib import aclosing
 import hmac
 import os
 from pathlib import Path
@@ -64,7 +65,26 @@ async def smoke():
         return result
 
 
-async def desktop():
+async def record(chunks, released):
+    """Bound memory and close the input stream before requesting consent to upload."""
+    pcm = bytearray()
+    async with aclosing(chunks):
+        deadline = asyncio.get_running_loop().time() + 30
+        while not released.is_set() and len(pcm) < 30 * 16000 * 2:
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            try:
+                chunk, rate = await asyncio.wait_for(anext(chunks), .5)
+            except (TimeoutError, StopAsyncIteration):
+                break
+            if rate != 16000:
+                raise ValueError("Unexpected microphone sample rate")
+            if not released.is_set():
+                pcm.extend(chunk)
+    return bytes(pcm)
+
+
+async def desktop(check_ui=False):
     import tkinter as tk
     from tkinter import messagebox, ttk
     import win32cred
@@ -135,6 +155,8 @@ async def desktop():
     task = None
     closing = False
 
+    released = asyncio.Event()
+
     async def run(src, name, text):
         vendor = name.partition(":")[0]
         env = DEFAULT_KEY_ENVS.get(vendor, [None])[0]
@@ -147,12 +169,27 @@ async def desktop():
                     raise RuntimeError(f"Save a key for {vendor} or set {env}.") from None
                 os.environ[env] = stored["CredentialBlob"].decode("utf-16-le")
                 added = True
-            with tempfile.TemporaryDirectory() as directory:
-                result = await request(src, name, text, directory)
+            if src is None:
+                from freefall.audio.sources import mic_chunks
+                from freefall.audio.stt import make_stt
+                audio = await record(mic_chunks(), released)
+                status.set("Microphone off")
+                if not audio or not messagebox.askyesno("Transcription", f"Send {len(audio)/32000:.1f} s of audio to {vendor} for transcription?"):
+                    result = "Recording discarded."
+                else:
+                    status.set("Transcribing with " + vendor)
+                    transcript = await make_stt(name, Config()).transcribe(audio, 16000)
+                    prompt.configure(state="normal")
+                    prompt.delete(0, "end")
+                    prompt.insert(0, " ".join(transcript.splitlines()))
+                    result = "Review the transcript before starting a dry run."
+            else:
+                with tempfile.TemporaryDirectory() as directory:
+                    result = await request(src, name, text, directory)
         except asyncio.CancelledError:
             result = "Stopped."
         except RuntimeError as exc:
-            result = str(exc)
+            result = str(exc) if src is not None else "Check your microphone and transcription API key."
         except Exception as exc:
             result = f"Session failed ({type(exc).__name__}). Check the model and client installation."
         finally:
@@ -163,8 +200,26 @@ async def desktop():
         output.insert("end", result)
         output.configure(state="disabled")
 
+    def dictate(event):
+        nonlocal task
+        if task:
+            return
+        vendor = model.get().partition(":")[0]
+        if vendor not in ("openai", "gemini"):
+            messagebox.showinfo("Freefall", "Choose OpenAI or Gemini for voice transcription.")
+            return
+        released.clear()
+        for widget in controls:
+            widget.configure(state="disabled")
+        status.set("Recording • Release to finish (30 s limit)")
+        stop.configure(state="normal")
+        spec = Config().stt if vendor == "openai" else "gemini:gemini-2.5-flash"
+        task = asyncio.create_task(run(None, spec, None))
+
     def start():
         nonlocal task
+        if task:
+            return
         name, text = model.get().strip(), prompt.get().strip()
         src = sources[source.current()]
         if not text or not name.partition(":")[2] or name.partition(":")[0] not in {
@@ -173,7 +228,7 @@ async def desktop():
             return
         label = f"{source.get()} → {name}"
         if src != "fixture" or name != "fake:demo":
-            if not messagebox.askokcancel("Confirm sharing", f"{label}\n\nShare the task and repeated screenshots for this run? Visible secrets may be included."):
+            if not messagebox.askokcancel("Confirm sharing", f"{label}\n\nShare the task, control layout for a selected window, and repeated screenshots for this run? Visible secrets may be included."):
                 return
         status.set("Running • " + label)
         for widget in controls:
@@ -196,8 +251,18 @@ async def desktop():
     begin.grid(row=8, sticky="ew", pady=7)
     stop = ttk.Button(panel, text="Stop", command=cancel, state="disabled")
     stop.grid(row=8, column=1)
-    controls = (begin, source, model, prompt, reload_btn, save)
+    talk = ttk.Button(panel, text="Hold to dictate • OpenAI or Gemini")
+    talk.grid(row=9, sticky="ew")
+    talk.bind("<ButtonPress-1>", dictate)
+    root.bind_all("<ButtonRelease-1>", lambda event: released.set())
+    root.bind("<Unmap>", lambda event: released.set())
+    controls = (begin, source, model, prompt, reload_btn, save, talk)
     root.protocol("WM_DELETE_WINDOW", close)
+    if check_ui:
+        root.withdraw()
+        root.update_idletasks()
+        root.destroy()
+        return
     refresh()
     while not closing or task:
         root.update()
@@ -213,7 +278,18 @@ async def desktop():
 
 if __name__ == "__main__":
     if "--smoke" in sys.argv:
-        response = asyncio.run(smoke())
+        try:
+            if FROZEN:
+                asyncio.run(desktop(check_ui=True))
+            response = asyncio.run(smoke())
+        except Exception:
+            if FROZEN:
+                # A windowed PyInstaller error dialog would block unattended CI.
+                import traceback
+                Path(tempfile.gettempdir(), "freefall-smoke.log").write_text(
+                    traceback.format_exc(), encoding="utf-8")
+                sys.exit(1)
+            raise
         if sys.stdout:
             print(response)
     else:

@@ -15,7 +15,7 @@ From source, use PowerShell 7.4+, Python 3.12 with Tk, stable Rust MSVC and Visu
 Run from the repo root in an activated clean virtual environment.
 
 ```powershell
-python -m pip install . pywin32==311
+python -m pip install ".[voice]" pywin32==311
 cargo build --locked --manifest-path clients/Cargo.toml -p freefall-windows
 python clients/windows/desktop.py --smoke
 python clients/windows/desktop.py
@@ -40,7 +40,9 @@ The CI-only verify script performs a real installation on a disposable runner.
   It stops on detected geometry or owner changes. Moving, resizing, minimizing or closing the
   window can end the run. There is no desktop fallback. Multiple windows and secondary
   monitor selection are pending.
-- No UI Automation, live input, global double-Esc, takeover detection or microphone yet.
+- For dictation select OpenAI or Gemini, hold the dictation button and release to stop (30 s maximum). Confirm transcription before audio leaves the computer, then review the text. OpenAI uses gpt-4o-mini-transcribe, Gemini uses gemini-2.5-flash. Hardware validation is pending.
+- Private mode reads control roles, bounds and enabled state through UI Automation. It skips password subtrees and omits text values. The disclosure covers both screen pixels and control layout.
+- UI Automation actions, live input, global double-Esc and takeover detection are disabled.
   Dry-run refuses physical actions. Validate these safety features before enabling control.
 - On actual Windows 10 and 11, test only with disposable fixture windows. Check overlapping
   foreign windows, PID reuse, transparency, DPI changes, monitor removal, Stop and app exit.

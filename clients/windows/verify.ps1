@@ -8,6 +8,10 @@ $dir = Join-Path $env:RUNNER_TEMP ("Freefall smoke " + [guid]::NewGuid())
 Invoke-CheckedProgram 'dist\FreefallPreview-x64.exe' "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`""
 try {
     Invoke-CheckedProgram "$dir\Freefall.exe" '--smoke'
+} catch {
+    $log = Join-Path $env:TEMP "freefall-smoke.log"
+    if (Test-Path $log) { Get-Content $log }
+    throw
 } finally {
     Invoke-CheckedProgram "$dir\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 }
