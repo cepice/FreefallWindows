@@ -75,3 +75,43 @@ def test_already_released_does_not_open_microphone():
     released = asyncio.Event()
     released.set()
     assert asyncio.run(desktop["record"](samples(), released)) == b""
+
+
+@pytest.mark.parametrize("source", ["primary", "fixture", "0:1:2", "1:2", "1:2:0", "1:2:3\n"])
+def test_dexter_requires_a_window(source):
+    cfg = desktop["Config"]()
+    with pytest.raises(RuntimeError, match="selected window"):
+        asyncio.run(desktop["enable_dexter"](cfg, source))
+    assert not cfg.pointer
+
+
+def test_dexter_probe_failure_stops_before_capture(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+
+    launch = AsyncMock()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+    monkeypatch.setitem(desktop["request"].__globals__, "probe", AsyncMock(side_effect=OSError("sensitive")))
+    with pytest.raises(RuntimeError, match="No capture started") as error:
+        asyncio.run(desktop["request"]("10:20:30", "ollama:llava", "click", tmp_path, dexter=True))
+    assert "sensitive" not in str(error.value)
+    launch.assert_not_called()
+
+
+def test_dexter_private_session(monkeypatch):
+    from unittest.mock import AsyncMock
+    from freefall.server.session import Session
+    from freefall.point.dexter import DexterPointer
+
+    cfg = desktop["Config"]()
+    probe = AsyncMock(return_value="ready")
+    monkeypatch.setitem(desktop["enable_dexter"].__globals__, "probe", probe)
+    monkeypatch.setenv("FREEFALL_DEXTER_KEY", "fixture-key")
+    asyncio.run(desktop["enable_dexter"](cfg, "10:20:30"))
+    probe.assert_awaited_once_with("ws://127.0.0.1:8770/ws", "fixture-key")
+    session = Session(cfg, ws=object())
+    session.target_app = "Fixture"
+    assert session.pointer() is None
+    session.capture_mode = "app"
+    pointer = session.pointer()
+    assert isinstance(pointer, DexterPointer)
+    assert pointer.url == desktop["DEXTER_URL"]
