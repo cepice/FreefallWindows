@@ -14,6 +14,8 @@
 //! binary runs with `--fake` until they are.
 
 pub mod keys;
+#[cfg(windows)]
+pub mod process;
 pub mod uia;
 
 use freefall_client_core::backend::Backends;
