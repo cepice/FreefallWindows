@@ -28,6 +28,10 @@ jobs:
           python-version: '3.12'
       - name: Package per-user Windows preview
         run: ./clients/windows/package.ps1
+      - name: Test Czech commands and input guards without injecting events
+        run: |
+          python -m pip install pytest==9.2.0
+          python -m pytest tests/test_windows_czech.py tests/test_windows_input.py tests/test_windows_monitor.py
       - name: Install, run authenticated offline fixture, uninstall
         run: ./clients/windows/verify.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

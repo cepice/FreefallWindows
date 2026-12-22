@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
 </p>
 
-**Windows 10 and 11** · [Experimental desktop preview, build and limitations](clients/windows/README.md)
+**Windows 10 and 11** · [Czech voice commands, single-action control and preview limitations](clients/windows/README.md)
 
 <p align="center"><b>The #1 open-source alternative to OpenAI Skydive. Talk, it clicks.</b></p>
 

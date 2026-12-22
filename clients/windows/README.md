@@ -1,6 +1,6 @@
 # Freefall Windows preview
 
-Experimental dry-run desktop client for x64 Windows 10 (2004 or newer) and Windows 11.
+Experimental desktop client for x64 Windows 10 (2004 or newer) and Windows 11.
 Requires a D3D11-capable interactive desktop. Real capture and the installer still need Windows validation.
 
 ## Try it
@@ -25,6 +25,40 @@ With Inno Setup 6.3+ installed at the standard location, run
 `./clients/windows/package.ps1` to build `dist/FreefallPreview-x64.exe`.
 The CI-only verify script performs a real installation on a disposable runner.
 
+## České povely pro jedno okno
+
+1. Vyberte běžné okno se zkušebním dokumentem bez citlivých údajů.
+2. Stáhněte model Whisper small (488 MB). Aplikace ověří SHA-256.
+   Pro odebrání modelu smažte po ukončení aplikace soubor
+   `%LOCALAPPDATA%\FreefallPreview\models\ggml-small.bin`.
+   Při spuštění ze zdrojů zkopírujte složku `dist/Freefall/whisper`
+   ze sestavení do `clients/target/debug/whisper`.
+3. Podržte tlačítko Whisper.cpp, vyslovte jeden povel a uvolněte ho.
+   Přepis probíhá lokálně, nejvýše z 30 sekund zvuku. Povel lze také napsat.
+4. Zkontrolujte přepis včetně interpunkce. Zvolte **Provést jednou**
+   a potvrďte cílové okno i přesnou akci. Bez potvrzení se nic neprovede.
+
+| Povel | Výsledek |
+| --- | --- |
+| Napiš Ahoj světe | Vloží text do aktivního pole, maximálně 250 znaků |
+| Vyber vše, Kopíruj, Vlož, Zpět | Každý povel zvlášť provede odpovídající zkratku |
+| Stiskni Enter | Může odeslat obsah formuláře |
+| Přesuň myš na 200 150 | Souřadnice v pixelech od levého horního rohu klientské oblasti |
+| Klikni na střed, Klikni pravým na 40 35, Dvakrát klikni | Jednotlivé varianty kliknutí |
+| Roluj dolů | Posune obsah uprostřed okna |
+
+Při provádění zastaví další vstup pohyb myši nebo stisk klávesy včetně Esc.
+Již odeslané události nelze odvolat. Nezadávejte hesla. Kontrola standardních
+heslových polí Windows nepokrývá například vlastní prvky webových aplikací.
+Ověření na interaktivních Windows 10 a 11 stále chybí. Na obou systémech
+otestujte zamítnutí, překrytí cíle, změnu zaměření, dvojí Esc a převzetí
+během delšího psaní. Ověřte také uvolnění kláves a tlačítek po přerušení.
+
+The foreground input backend and takeover hooks adapt
+[Voice-control-agent](https://github.com/aievolutionpl/Voice-control-agent/tree/d47f739726886bae0af94bb2b7d3a8c1eccf2a59)
+under the shared MIT license. The installer bundles whisper.cpp b5907.
+The separate AI preview, including Dexter-1, cannot execute these commands.
+
 ## Scope and privacy
 
 - Start with **Offline fixture** and **fake:demo**. The test uses synthetic pixels, no key and no external service.
@@ -45,8 +79,7 @@ The CI-only verify script performs a real installation on a disposable runner.
   monitor selection are pending.
 - For dictation select OpenAI or Gemini, hold the dictation button and release to stop (30 s maximum). Confirm transcription before audio leaves the computer, then review the text. OpenAI uses gpt-4o-mini-transcribe, Gemini uses gemini-2.5-flash. Hardware validation is pending.
 - Private mode reads control roles, bounds and enabled state through UI Automation. It skips password subtrees and omits text values. The disclosure covers both screen pixels and control layout.
-- UI Automation actions, live input and takeover detection are disabled.
-  Dry-run refuses physical actions. Validate these safety features before enabling control.
+- AI preview refuses physical actions. Only the local, confirmed single-command path uses SendInput.
 - On actual Windows 10 and 11, test only with disposable fixture windows. Check overlapping
   foreign windows, PID reuse, transparency, DPI changes, monitor removal, Stop, double Esc with another app focused and app exit.
   Verify installed startup and uninstall on clean systems before distribution.

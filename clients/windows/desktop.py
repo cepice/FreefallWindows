@@ -14,6 +14,8 @@ from websockets.asyncio.server import serve
 
 from freefall.config import Config, DEFAULT_KEY_ENVS
 from freefall.server import Hub
+from freefall.audio import whisper_cli
+from freefall.act.windows_live import run_once
 from freefall.point.dexter import probe
 
 FROZEN = getattr(sys, "frozen", False)
@@ -152,37 +154,40 @@ async def desktop(check_ui=False):
     escape_key = win32con.VK_ESCAPE
     root = tk.Tk()
     root.title("Freefall   /   Windows preview")
-    root.minsize(670, 550)
+    root.minsize(740, 645)
     panel = ttk.Frame(root, padding=22)
     panel.pack(fill="both", expand=True)
     panel.columnconfigure(0, weight=1)
-    panel.rowconfigure(11, weight=1)
+    panel.columnconfigure(1, minsize=192)
+    panel.rowconfigure(13, weight=1)
     ttk.Label(panel, text="Freefall", font=("Segoe UI", 22, "bold")).grid(row=0, sticky="w")
-    ttk.Label(panel, text="Dry run (input disabled)").grid(row=0, column=1)
-    status = tk.StringVar(value="Idle - No capture")
+    ttk.Label(panel, text="Náhled je výchozí").grid(row=0, column=1)
+    status = tk.StringVar(value="Připraveno  /  Bez snímání")
     ttk.Label(panel, textvariable=status, wraplength=560).grid(row=1, columnspan=2, sticky="w", pady=8)
-    ttk.Label(panel, text="Capture source").grid(row=2, sticky="w")
+    ttk.Label(panel, text="Cílové okno").grid(row=2, sticky="w")
     source = ttk.Combobox(panel, state="readonly")
     source.grid(row=3, sticky="ew", pady=5)
     sources = []
     use_dexter = tk.BooleanVar(value=False)
-    dexter = ttk.Checkbutton(panel, text="Use Dexter-1 to locate controls", variable=use_dexter)
+    dexter = ttk.Checkbutton(panel, text="Dexter-1 pro náhled AI", variable=use_dexter)
     dexter.grid(row=4, sticky="w", pady=(2, 10))
     hint = ttk.Label(panel)
     hint.grid(row=4, column=1, pady=(2, 10))
 
     def update_pointer(*args):
-        allowed = source.current() >= 0 and private_window(sources[source.current()])
+        allowed = 0 <= source.current() < len(sources) and private_window(sources[source.current()])
+        if not task:
+            live.configure(state="normal" if allowed else "disabled")
         ready = allowed and not model.get().strip().startswith("fake:")
         if not ready:
             use_dexter.set(False)
         dexter.configure(state="normal" if ready else "disabled")
-        hint.configure(text="Local port 8770" if ready else "Choose a vision model" if allowed else "Select one window")
+        hint.configure(text="Místní port 8770" if ready else "Vyberte model s vizí" if allowed else "Vyberte jedno okno")
 
     source.bind("<<ComboboxSelected>>", update_pointer)
 
     def refresh():
-        labels = ["Offline fixture", "Entire primary display"]
+        labels = ["Test bez snímání", "Celý hlavní monitor"]
         sources[:] = ["fixture", "primary"]
         try:
             keys = subprocess.check_output([CLIENT, "--desktop", "list"], creationflags=FLAGS,
@@ -202,9 +207,9 @@ async def desktop(check_ui=False):
         source.current(0)
         update_pointer()
 
-    reload_btn = ttk.Button(panel, text="Refresh windows", command=refresh)
+    reload_btn = ttk.Button(panel, text="Obnovit okna", command=refresh)
     reload_btn.grid(row=3, column=1, padx=(14, 0), sticky="ew")
-    ttk.Label(panel, text="Planning model").grid(row=5, sticky="w")
+    ttk.Label(panel, text="Model pro náhled AI").grid(row=5, sticky="w")
     planner = tk.StringVar()
     model = ttk.Combobox(panel, values=MODELS, textvariable=planner)
     model.grid(row=6, sticky="ew", pady=5)
@@ -215,26 +220,97 @@ async def desktop(check_ui=False):
         from tkinter.simpledialog import askstring
         vendor = model.get().partition(":")[0]
         if vendor not in DEFAULT_KEY_ENVS:
-            messagebox.showinfo("Freefall", "Choose a cloud provider first.")
+            messagebox.showinfo("Freefall", "Nejprve vyberte cloudového poskytovatele.")
             return
         key = askstring(vendor, "API key for Windows Credential Manager", show="*")
         if key:
             win32cred.CredWrite(dict(Type=1, TargetName="Freefall/" + vendor, UserName=vendor,
                                      CredentialBlob=key.encode("utf-16-le"), Persist=2), 0)
 
-    save = ttk.Button(panel, text="Save API key", command=credential)
+    save = ttk.Button(panel, text="Uložit klíč API", command=credential)
     save.grid(row=6, column=1, padx=(14, 0), sticky="ew")
-    ttk.Label(panel, text="Task").grid(row=7, sticky="w")
+    ttk.Label(panel, text="Český povel nebo zadání pro AI").grid(row=7, sticky="w")
     prompt = ttk.Entry(panel)
-    prompt.insert(0, "Describe what you see")
     prompt.grid(row=8, columnspan=2, sticky="ew", pady=5)
     output = tk.Text(panel, height=9, wrap="word", font=("Segoe UI", 10), state="disabled")
-    output.grid(row=11, columnspan=2, sticky="nsew", pady=8)
+    output.grid(row=13, columnspan=2, sticky="nsew", pady=8)
     task = None
     closing = False
     escape = None
 
     released = asyncio.Event()
+
+    def report(result):
+        output.configure(state="normal")
+        output.delete("1.0", "end")
+        output.insert("end", result)
+        output.configure(state="disabled")
+
+    def launch(coro, label):
+        nonlocal task
+        for widget in controls:
+            widget.configure(state="disabled")
+        status.set(label)
+        stop.configure(state="normal")
+        task = asyncio.create_task(coro)
+
+    async def local_voice(path):
+        try:
+            if not path.exists():
+                await whisper_cli.download(path, lambda n: status.set(f"Stahování Whisper small   {n} %"))
+                voice.configure(text="Podržet a mluvit česky (Whisper.cpp)")
+                report("Model je připravený. Podržte tlačítko a vyslovte český povel.")
+                return
+            from freefall.audio.sources import mic_chunks
+            audio = await record(mic_chunks(), released)
+            if not audio:
+                report("Nenahrál se žádný zvuk.")
+                return
+            status.set("Mikrofon vypnutý. Přepisuji česky na tomto počítači...")
+            transcript = await whisper_cli.transcribe(ROOT / "whisper" / "whisper-cli.exe", path, audio)
+            prompt.configure(state="normal")
+            prompt.insert(0, " ".join(transcript.splitlines()))
+            report("Zkontrolujte přepis a případně ho upravte. Zatím se nic neprovedlo.")
+        except asyncio.CancelledError:
+            report("Zrušeno.")
+        except RuntimeError as exc:
+            report(str(exc))
+        except Exception:
+            report("Whisper není dostupný. Zkontrolujte mikrofon, model a instalaci aplikace.")
+
+    def speak(event):
+        if task:
+            return
+        path = whisper_cli.model_path()
+        if not path.exists():
+            if messagebox.askyesno("Whisper.cpp", "Stáhnout vícejazyčný model Whisper small (488 MB) z Hugging Face? Hlas zůstane na tomto počítači.", default="no"):
+                launch(local_voice(path), "Příprava modelu...")
+            return
+        prompt.delete(0, "end")
+        released.clear()
+        launch(local_voice(path), "Nahrávám česky. Uvolněním ukončíte nahrávání (max. 30 s).")
+
+    async def consent(command, verdict):
+        return messagebox.askyesno("Potvrzení skutečného vstupu",
+            f"Okno: {verdict.reason}\n\n{command.raw}\n\nPovolit tuto jedinou akci? Může změnit data nebo odeslat obsah. Nepoužívejte pro hesla. Pohyb myši nebo stisk klávesy akci přeruší.",
+            default="no", icon="warning")
+
+    async def perform(src, text):
+        try:
+            report(await run_once(src, text, consent))
+        except asyncio.CancelledError:
+            report("Akce zastavena.")
+        except (ValueError, OSError) as exc:
+            report(str(exc))
+        except Exception:
+            report("Vstup se nezdařil. Ověřte cílové okno a jeho oprávnění.")
+
+    def execute():
+        if task or source.current() < 0:
+            return
+        src = sources[source.current()]
+        if private_window(src):
+            launch(perform(src, prompt.get()), "Jeden místní povel  /  Bez snímání  /  Esc zastaví akci")
 
     async def run(src, name, text, pointer=False):
         vendor = name.partition(":")[0]
@@ -274,36 +350,27 @@ async def desktop(check_ui=False):
         finally:
             if added:
                 os.environ.pop(env, None)
-        output.configure(state="normal")
-        output.delete("1.0", "end")
-        output.insert("end", result)
-        output.configure(state="disabled")
+        report(result)
 
     def dictate(event):
-        nonlocal task
         if task:
             return
         vendor = model.get().partition(":")[0]
         if vendor not in ("openai", "gemini"):
-            messagebox.showinfo("Freefall", "Choose OpenAI or Gemini for voice transcription.")
+            messagebox.showinfo("Freefall", "Pro cloudový přepis zvolte OpenAI nebo Gemini.")
             return
         released.clear()
-        for widget in controls:
-            widget.configure(state="disabled")
-        status.set("Recording - Release to finish (30 s limit)")
-        stop.configure(state="normal")
         spec = Config().stt if vendor == "openai" else "gemini:gemini-2.5-flash"
-        task = asyncio.create_task(run(None, spec, None))
+        launch(run(None, spec, None), "Nahrávám pro cloudový přepis (max. 30 s)")
 
     def start():
-        nonlocal task
         if task:
             return
         name, text = model.get().strip(), prompt.get().strip()
         src = sources[source.current()]
         if not text or not name.partition(":")[2] or name.partition(":")[0] not in {
                 "openrouter", "openai", "gemini", "anthropic", "ollama", "lmstudio", "fake"}:
-            messagebox.showerror("Freefall", "Enter a task and supported vendor:model.")
+            messagebox.showerror("Freefall", "Zadejte úlohu a podporovaný model.")
             return
         label = f"{source.get()} to {name}"
         pointer = use_dexter.get()
@@ -314,29 +381,35 @@ async def desktop(check_ui=False):
         if src != "fixture" or name != "fake:demo":
             if not messagebox.askokcancel("Confirm sharing", f"{label}\n\nShare the task, control layout for a selected window, and repeated screenshots for this run? Visible secrets may be included.{disclosure}"):
                 return
-        status.set("Running - " + label)
-        for widget in controls:
-            widget.configure(state="disabled")
-        stop.configure(state="normal")
-        task = asyncio.create_task(run(src, name, text, pointer))
+        launch(run(src, name, text, pointer), "Náhled AI - " + label)
 
     def cancel():
         if task and not task.done() and not task.cancelling():
             task.cancel()
             stop.configure(state="disabled")
-            status.set("Stopping…")
+            status.set("Zastavuji...")
 
     def close():
         nonlocal closing
         closing = True
         cancel()
 
-    begin = ttk.Button(panel, text="Start dry run", command=start)
-    begin.grid(row=9, sticky="ew", pady=7)
-    stop = ttk.Button(panel, text="Stop", command=cancel, state="disabled")
-    stop.grid(row=9, column=1, padx=(14, 0), sticky="ew")
-    talk = ttk.Button(panel, text="Hold to dictate (OpenAI or Gemini)")
-    talk.grid(row=10, sticky="ew")
+    ttk.Label(panel, text="Příklady: klikni na 200 150   /   roluj dolů   /   stiskni Enter   /   napiš Ahoj").grid(
+        row=9, columnspan=2, sticky="w", pady=(0, 10))
+    has_model = whisper_cli.model_path().exists()
+    voice = ttk.Button(panel, text="Podržet a mluvit česky (Whisper.cpp)" if has_model else "Stáhnout český přepis (Whisper.cpp, 488 MB)")
+    voice.grid(row=10, sticky="ew", ipady=4)
+    voice.bind("<ButtonPress-1>", speak)
+    voice.bind("<KeyPress-space>", speak)
+    voice.bind("<KeyRelease-space>", lambda event: released.set())
+    live = ttk.Button(panel, text="Provést jednou", command=execute, state="disabled")
+    live.grid(row=10, column=1, padx=(14, 0), sticky="ew", ipady=4)
+    begin = ttk.Button(panel, text="Náhled AI bez ovládání", command=start)
+    begin.grid(row=11, sticky="ew", pady=7)
+    stop = ttk.Button(panel, text="Zastavit", command=cancel, state="disabled")
+    stop.grid(row=11, column=1, padx=(14, 0), sticky="ew")
+    talk = ttk.Button(panel, text="Podržet pro cloudový přepis (OpenAI / Gemini)")
+    talk.grid(row=12, sticky="ew")
     talk.bind("<ButtonPress-1>", dictate)
     root.bind_all("<ButtonRelease-1>", lambda event: released.set())
     root.bind("<Unmap>", lambda event: released.set())
@@ -347,9 +420,12 @@ async def desktop(check_ui=False):
             released.set()
 
     root.bind("<FocusOut>", lambda event: root.after_idle(check_focus))
-    controls = (begin, source, model, prompt, reload_btn, save, talk, dexter)
+    controls = (begin, source, model, prompt, reload_btn, save, talk, dexter, live, voice)
     root.protocol("WM_DELETE_WINDOW", close)
     if check_ui:
+        from freefall.act import windows_monitor, windows
+        windows_monitor._api()
+        windows._user32()
         root.withdraw()
         root.update_idletasks()
         root.destroy()
@@ -371,7 +447,7 @@ async def desktop(check_ui=False):
         if task and task.done():
             escape = None
             task = None
-            status.set("Idle - No capture")
+            status.set("Připraveno  /  Bez snímání")
             stop.configure(state="disabled")
             for widget in controls:
                 widget.configure(state="readonly" if widget == source else "normal")

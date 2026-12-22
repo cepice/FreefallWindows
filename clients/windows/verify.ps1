@@ -7,6 +7,7 @@ function Invoke-CheckedProgram($File, $Arguments) {
 $dir = Join-Path $env:RUNNER_TEMP ("Freefall smoke " + [guid]::NewGuid())
 Invoke-CheckedProgram 'dist\FreefallPreview-x64.exe' "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`""
 try {
+    Invoke-CheckedProgram "$dir\whisper\whisper-cli.exe" '--help'
     Invoke-CheckedProgram "$dir\Freefall.exe" '--smoke'
 } catch {
     $log = Join-Path $env:TEMP "freefall-smoke.log"
