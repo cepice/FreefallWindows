@@ -26,6 +26,8 @@ class ExecResult:
 
 class Executor:
     def __init__(self, backend, clock: SessionClock, killswitch: KillSwitch | None = None, live: bool = False):
+        if not live and getattr(backend, "name", None) == "windows":
+            raise ValueError("native Windows input requires live=True")
         self.backend = backend
         self.clock = clock
         self.killswitch = killswitch or KillSwitch()
@@ -76,22 +78,28 @@ class Executor:
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
                 break
-            self.backend.post(ev)
-            if ev.kind == "key_down" and ev.key not in self.held.keys:
-                self.held.keys.append(ev.key)
-            elif ev.kind == "key_up" and ev.key in self.held.keys:
-                self.held.keys.remove(ev.key)
-            elif ev.kind == "mouse_down":
-                self.held.button = ev.button
-            elif ev.kind == "mouse_up":
-                self.held.button = None
+            self._post(ev)
             prev = ev
 
+    # Adapted from aievolutionpl/Voice-control-agent d47f739 (MIT).
+    def _post(self, ev: OSEvent) -> None:
+        self.backend.post(ev)
+        if ev.kind == "key_down" and ev.key not in self.held.keys:
+            self.held.keys.append(ev.key)
+        elif ev.kind == "key_up" and ev.key in self.held.keys:
+            self.held.keys.remove(ev.key)
+        elif ev.kind == "mouse_down":
+            self.held.button = ev.button
+        elif ev.kind == "mouse_up":
+            self.held.button = None
+
     def release_all(self) -> list[OSEvent]:
-        evs = release_all(self.held)
-        for ev in evs:
+        # A failed SendInput must stay tracked for the session cleanup retry.
+        released = []
+        for ev in release_all(deepcopy(self.held)):
             try:
-                self.backend.post(ev)
+                self._post(ev)
+                released.append(ev)
             except Exception:
-                pass
-        return evs
+                self.killswitch.trigger("failed to release held input")
+        return released
