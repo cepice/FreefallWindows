@@ -22,7 +22,17 @@ def child():
     entry = tk.Entry(root, textvariable=value)
     entry.pack(fill="both", expand=True)
     entry.bind("<ButtonRelease-1>", lambda _: print("clicked", flush=True))
-    value.trace_add("write", lambda *_: print(value.get(), flush=True) if value.get() == "abc" else None)
+    def observe(*_):
+        if value.get() == "abc":
+            print("abc", flush=True)
+        if value.get() == "abcx":
+            hwnd = root.wm_frame()
+            if int(hwnd, 0) == win32gui.GetForegroundWindow() and root.focus_get() == entry:
+                win32api.keybd_event(27, 0, 0, 0)
+                win32api.keybd_event(27, 0, 2, 0)
+                root.after(500, lambda: print(len(value.get()) - 3, flush=True))
+
+    value.trace_add("write", observe)
     root.after(100, entry.focus_force)
     root.after(30000, root.destroy)
     root.mainloop()
@@ -50,6 +60,17 @@ async def check():
             if received.strip() != expected:
                 raise RuntimeError("Fixture did not receive expected input")
             print("Received", expected, flush=True)
+        # Trigger takeover from the child as soon as its first x arrives.
+        try:
+            await run_once(source, "Napiš " + "x" * 150, AsyncMock(return_value=True))
+        except OSError:
+            count = int(await asyncio.wait_for(proc.stdout.readline(), 3))
+            if not 1 <= count < 150:
+                raise RuntimeError("Typing did not stop after Escape")
+            print(f"Stopped after {count} of 150 characters", flush=True)
+        else:
+            raise RuntimeError("Escape did not interrupt the active command")
+
         kill = KillSwitch()
         monitor = UserInputMonitor(kill).start()
         try:

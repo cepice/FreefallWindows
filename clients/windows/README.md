@@ -138,5 +138,5 @@ Uncheck Dexter to use the local keyboard and mouse grammar.
 
 On an isolated Windows test desktop after packaging, run
 `python clients/windows/fixture_check.py --isolated-desktop`. This opens a
-disposable child, checks received input and sends two synthetic Escape presses
+disposable child, checks received input, interrupts typing with Escape and sends two synthetic Escape presses
 to test the hook. It does not exercise a physical keyboard or microphone.
