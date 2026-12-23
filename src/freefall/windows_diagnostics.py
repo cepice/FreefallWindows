@@ -5,18 +5,17 @@ from contextlib import aclosing
 from datetime import datetime, timezone
 from io import BytesIO
 import os
-from pathlib import Path
 import sys
 
 from .act.czech import parse_czech
-from .act.windows_dexter import Snapshot, propose
+from .act.windows_dexter import Snapshot, propose, snapshot
 from .audio import whisper_cli
 from .audio.sources import mic_chunks, read_wav, resample
 from .diagnostic_input import check
 from .point.dexter import DexterPointer
 from .point.windows_runtime import URL
 
-INPUT = ("Myš", "Klávesnice", "Přerušení psaní", "Dvojí Esc")
+INPUT = ("Myš", "Klávesnice", "Přerušení psaní", "Dvojí Esc", "Snímání okna")
 TESTS = ("Windows", "Grafika", "Mikrofon", "Whisper česky", "Dexter-1", *INPUT)
 
 
@@ -117,6 +116,20 @@ async def dexter(runtime, status):
     return "externí server, cíl nalezen" if os.getenv("FREEFALL_DEXTER_KEY") else "CUDA, cíl nalezen"
 
 
+async def verify_capture(shot):
+    from PIL import Image
+    with Image.open(BytesIO(shot.jpeg), formats=["JPEG"]) as image:
+        if image.size != shot.rect[2:]:
+            raise RuntimeError
+        rgb = image.convert("RGB")
+        # Look for the fixture's cyan stripe at multiple points across one row.
+        for y in range(rgb.height):
+            samples = [rgb.getpixel((rgb.width * i // 4, y)) for i in (1, 2, 3)]
+            if all(r < 60 and 145 < g < 225 and b > 155 for r, g, b in samples):
+                return
+    raise RuntimeError
+
+
 async def run(report, root, launcher, runtime, status, ask):
     for name, fn in [("Windows", lambda: windows_name(sys.getwindowsversion())), ("Grafika", graphics)]:
         try:
@@ -139,12 +152,19 @@ async def run(report, root, launcher, runtime, status, ask):
         except Exception:
             report.rows[name] = "CHYBA " + failure
 
-    if ask("Povolit skutečné kliknutí, psaní a simulované Esc jen v testovacím okně? Během testu nepoužívejte myš ani klávesnici."):
+    if ask("Povolit kliknutí, psaní, simulované Esc a snímání pouze testovacího okna? Během testu nepoužívejte myš ani klávesnici."):
         status("Testuji vstup ve zkušebním okně")
         try:
-            await check(root / "freefall-windows.exe", launcher, report.passed)
+            client = root / "freefall-windows.exe"
+
+            async def capture_test(source):
+                await verify_capture(await snapshot(client, source))
+
+            await check(client, launcher, report.passed, capture_test)
         except Exception:
             for name in INPUT:
                 if report.rows[name] == "NEPROVEDENO":
-                    report.rows[name] = "CHYBA Test přerušen. Zkontrolujte zaměření testovacího okna."
+                    report.rows[name] = ("CHYBA Ověřte podporu Windows Graphics Capture."
+                                         if name == "Snímání okna" else
+                                         "CHYBA Test přerušen. Zkontrolujte zaměření testovacího okna.")
                     break

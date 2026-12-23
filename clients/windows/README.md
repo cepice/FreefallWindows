@@ -125,3 +125,23 @@ disposable child, checks received input, interrupts typing with Escape and sends
 two synthetic Escape presses to test the hook. It does not exercise a physical
 keyboard or microphone. CI also installs Dexter dependencies and imports the
 server. GPU inference and interactive Windows 10 and 11 still need validation.
+
+## Diagnostika
+
+V hlavním okně stiskněte **Diagnostika**. Freefall zjistí rodinu a sestavení
+Windows a vypíše grafické ovladače registrované v systému. Seznam může zahrnout
+i odpojené adaptéry. Každou další zkoušku lze odmítnout.
+
+- Po potvrzení mikrofonu mluvte tři sekundy. Měří se úroveň signálu.
+- Whisper přepíše dvě přiložené české nahrávky. Bez modelu nabídne jeho stažení.
+- Dexter dostane umělý obrázek s červeným tlačítkem. Ověřuje se návrh kliknutí
+  uvnitř cíle. Externí server neprokazuje funkčnost místního GPU.
+- Při testu vstupu nechte krátce pracovat samostatné okno Freefallu.
+  Přijme kliknutí a text, přeruší psaní simulovaným Esc a ověří dvojí Esc.
+  Snímání okna ověří podle barevného pruhu v obraze. Snímek neuloží.
+  Pokud okno ztratí zaměření, test se přeruší.
+
+**Otevřít reporty** zobrazí místní soubory v `%LOCALAPPDATA%\\FreefallPreview\\Reports`.
+Výsledky jsou také v hlavním okně. NEPROVEDENO znamená chybějící ověření.
+Report se neodesílá. Před sdílením jej zkontrolujte. Testy nenahrazují
+ověření skutečného hlasu, fyzických kláves a ovládání konkrétní aplikace.

@@ -235,8 +235,13 @@ async def desktop(check_ui=False):
     ttk.Label(panel, text="Český povel nebo zadání pro AI").grid(row=7, sticky="w")
     prompt = ttk.Entry(panel)
     prompt.grid(row=8, columnspan=2, sticky="ew", pady=5)
-    output = tk.Text(panel, height=9, wrap="word", font=("Segoe UI", 10), state="disabled")
-    output.grid(row=13, columnspan=2, sticky="nsew", pady=8)
+    results_panel = ttk.Frame(panel)
+    results_panel.grid(row=13, columnspan=2, sticky="nsew", pady=8)
+    output = tk.Text(results_panel, height=9, wrap="word", font=("Segoe UI", 10), state="disabled")
+    scroll = ttk.Scrollbar(results_panel, command=output.yview)
+    output.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
+    output.pack(side="left", fill="both", expand=True)
     task = None
     closing = False
     escape = None
@@ -523,7 +528,7 @@ async def desktop(check_ui=False):
 
     show_reports = ttk.Button(panel, text="Otevřít reporty", command=open_reports,
                               state="normal" if (Path(os.environ["LOCALAPPDATA"]) / "FreefallPreview/Reports").is_dir() else "disabled")
-    show_reports.grid(row=14, column=1, sticky="e", pady=(6, 0))
+    show_reports.grid(row=14, column=1, sticky="ew", padx=(14, 0))
     controls = (diagnostic, begin, source, model, prompt, reload_btn, save, talk, dexter, live, voice)
     root.protocol("WM_DELETE_WINDOW", close)
     if check_ui:

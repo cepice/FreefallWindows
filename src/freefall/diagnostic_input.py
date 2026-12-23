@@ -19,6 +19,7 @@ def child():
     root.title(TITLE)
     root.geometry("480x240+40+40")
     tk.Label(root, text="Test myši, klávesnice a Esc. Do okna nic nezadávejte.").pack()
+    tk.Frame(root, bg="#00bbcc", height=16).pack(fill="x")
     value = tk.StringVar()
     entry = tk.Entry(root, textvariable=value)
     entry.pack(fill="both", expand=True)
@@ -43,7 +44,7 @@ def child():
     root.mainloop()
 
 
-async def check(client, launcher, passed):
+async def check(client, launcher, passed, capture_test=None):
     import win32api
     import win32gui
 
@@ -112,6 +113,11 @@ async def check(client, launcher, passed):
             passed("Dvojí Esc")
         finally:
             monitor.stop()
+        if capture_test:
+            guard()
+            await capture_test(source)
+            guard()
+            passed("Snímání okna")
     finally:
         if proc.returncode is None:
             proc.terminate()
