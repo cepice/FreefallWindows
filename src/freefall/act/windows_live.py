@@ -106,11 +106,16 @@ class GuardedBackend(WindowsBackend):
             super().post(event)
 
 
-async def run_once(source, text, confirm):
+async def run_once(source, text, confirm, *, pointer=None, capture=None):
     """Only an explicit GUI request may enter this path. Never accept model output."""
     window = Window(source)
     x, y, width, height = window.bounds
-    command = parse_czech(text, width, height)
+    if pointer is None:
+        command = parse_czech(text, width, height)
+    else:
+        from .windows_dexter import propose
+        shot = await capture()
+        command = await propose(pointer, text, shot, window.bounds)
     gate = SafetyGate(live=True, confirm=confirm)
     verdict = await gate.assess(command)
     if verdict.action == "deny":
@@ -119,6 +124,9 @@ async def run_once(source, text, confirm):
     review = Verdict("confirm", f"{window.title} (PID {window.target.pid})")
     if (await gate.finalize(command, review)).action != "allow":
         return "Zrušeno. Žádný vstup nebyl odeslán."
+
+    if pointer is not None and await capture() != shot:
+        raise OSError("Obsah nebo poloha okna se změnily. Kliknutí zrušeno.")
 
     kill = KillSwitch()
     monitor = UserInputMonitor(kill, on_user_input=lambda _: kill.trigger("Převzali jste ovládání."))

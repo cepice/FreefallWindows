@@ -101,3 +101,40 @@ def test_corrupt_model_blocks_transcription(monkeypatch, tmp_path):
 def test_silence_never_produces_a_voice_command(tmp_path):
     with pytest.raises(RuntimeError, match="tichá"):
         asyncio.run(whisper_cli.transcribe(tmp_path / "whisper.exe", tmp_path / "model", bytes(32000)))
+
+
+@pytest.mark.parametrize("line,approved,changed,expected", [
+    ("click 50 90", True, False, True),
+    ("click 50 90", False, False, False),
+    ("click 50 90", True, True, False),
+    ("click 50 5", True, False, False),
+    ("click 5010 90", True, False, False),
+    ("press enter", True, False, False),
+    ("double 50 90", True, False, False),
+])
+def test_dexter_one_shot(fixture_window, line, approved, changed, expected):
+    from freefall.act.windows_dexter import Snapshot
+
+    async def point(text, *, frames, dispatch, stop_after_press):
+        assert stop_after_press
+        assert await dispatch("move 10 5")
+        return SimpleNamespace(status="pressed" if await dispatch(line) else "stopped")
+
+    window, monitor, events = fixture_window
+    shot = Snapshot((-104, -10, 648, 514), b"one")
+    capture = AsyncMock(side_effect=[shot, Snapshot(shot.rect, b"two") if changed else shot])
+    confirm = AsyncMock(return_value=approved)
+    action = live.run_once("1:2:3", "Klikni na test", confirm,
+                           pointer=SimpleNamespace(point=point), capture=capture)
+    if expected or not approved:
+        asyncio.run(action)
+    else:
+        with pytest.raises((ValueError, OSError)):
+            asyncio.run(action)
+    if expected:
+        assert [e.kind for e in events] == ["mouse_move", "mouse_down", "mouse_up"]
+        assert (events[1].x, events[1].y) == (-53.5, 80.5)
+        confirm.assert_awaited_once()
+    else:
+        assert not events
+        window.activate.assert_not_called()

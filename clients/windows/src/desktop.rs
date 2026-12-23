@@ -74,6 +74,30 @@ mod native {
         Ok((backends, window.map(|w| w.owner)))
     }
 
+    pub fn snapshot(source: &str) -> Result<(), String> {
+        use std::io::Write;
+        let _apartment = initialize()?;
+        let w = native_windows()?
+            .into_iter()
+            .find(|w| key(w) == source)
+            .ok_or("Missing selected window")?;
+        let mut capture = Source::open(Some(w))?;
+        let frame = capture.grab(
+            1,
+            &CapturePlan {
+                region: w.rect,
+                keep: Some(vec![w.rect]),
+                windows: Some(1),
+            },
+        )?;
+        let mut out = std::io::stdout().lock();
+        for n in w.rect {
+            out.write_all(&(n as i32).to_le_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        out.write_all(&frame.jpeg).map_err(|e| e.to_string())
+    }
+
     pub fn initialize() -> Result<Apartment, String> {
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| e.to_string())?;
         Ok(Apartment)
@@ -94,6 +118,12 @@ pub fn launch() -> Result<(), String> {
             println!("{}", native::key(&w));
         }
         return Ok(());
+    }
+    #[cfg(windows)]
+    if let [op, source] = args.as_slice() {
+        if op == "snapshot" {
+            return native::snapshot(source);
+        }
     }
     let [source, url] = args.as_slice() else {
         return Err("Expected source and loopback URL".into());

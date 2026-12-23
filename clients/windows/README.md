@@ -57,7 +57,7 @@ během delšího psaní. Ověřte také uvolnění kláves a tlačítek po přer
 The foreground input backend and takeover hooks adapt
 [Voice-control-agent](https://github.com/aievolutionpl/Voice-control-agent/tree/d47f739726886bae0af94bb2b7d3a8c1eccf2a59)
 under the shared MIT license. The installer bundles whisper.cpp b5907.
-The separate AI preview, including Dexter-1, cannot execute these commands.
+The AI preview stays simulated. Direct Dexter clicks use the separate confirmation path below.
 
 ## Scope and privacy
 
@@ -115,7 +115,7 @@ local server. No external Dexter URL is accepted in the Windows GUI.
 
 1. Select one application window and a vision-capable planning model. The offline demo
    and full-display capture disable Dexter.
-2. Select **Use Dexter-1 to locate controls**. For a test with a disposable window,
+2. Select **Dexter-1 pro kliknutí a náhled**. For a test with a disposable window,
    enter `Use point to locate and click the Apply button` and start a dry run.
 3. Review the disclosure. Freefall checks the server before capture. The check sends
    configuration only. A failed check ends the request. A successful connection
@@ -124,3 +124,19 @@ local server. No external Dexter URL is accepted in the Windows GUI.
    images of the selected window. The planning model also receives images and
    may be remote. Select a local vision planner for local processing.
    All actions remain simulated.
+
+### Confirm one real Dexter click
+
+Choose a disposable window, check **Dexter-1 pro kliknutí a náhled** and dictate
+or type a target instruction. **Kliknout přes Dexter** asks before sending the
+instruction and selected window image directly to the configured local server.
+No planner is called. Only a single left click inside the client area is eligible.
+Review the window, PID and proposed client coordinates. Decline if unsure.
+A second local capture must match before activation. Animations can cancel a click.
+Content may still change after the check. Keep sensitive windows closed.
+Uncheck Dexter to use the local keyboard and mouse grammar.
+
+On an isolated Windows test desktop after packaging, run
+`python clients/windows/fixture_check.py --isolated-desktop`. This opens a
+disposable child, checks received input and sends two synthetic Escape presses
+to test the hook. It does not exercise a physical keyboard or microphone.

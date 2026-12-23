@@ -565,3 +565,16 @@ def test_config_reports_the_host_platform(monkeypatch, host, expected):
 
     monkeypatch.setattr(wire.sys, "platform", host)
     assert msgpack.unpackb(wire.config("fixture"), raw=False)["platform"] == expected
+
+
+def test_windows_dexter_maps_one_press_from_wgc_to_client():
+    from freefall.act.windows_dexter import Snapshot, propose
+
+    async def simulate():
+        steps = [(rows(.5, .5, left=(1, 0, 0, 0)), None)] + [(rows(.5, .5), None)] * 20
+        async with dexter(steps) as (_, connect):
+            pointer = DexterPointer("ws://127.0.0.1:8770/ws", connect=connect, max_seconds=3)
+            shot = Snapshot((-420, 10, W, H), masked_jpeg())
+            return await propose(pointer, "Klikni na hledat", shot, (-416, 40, 392, 260))
+
+    assert asyncio.run(simulate()).args == dict(x=196, y=120, button="left")
