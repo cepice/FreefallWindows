@@ -110,7 +110,7 @@ def test_silence_never_produces_a_voice_command(tmp_path):
     ("click 50 5", True, False, False),
     ("click 5010 90", True, False, False),
     ("press enter", True, False, False),
-    ("double 50 90", True, False, False),
+    ("double 50 90 right", True, False, False),
 ])
 def test_dexter_one_shot(fixture_window, line, approved, changed, expected):
     from freefall.act.windows_dexter import Snapshot
@@ -138,3 +138,37 @@ def test_dexter_one_shot(fixture_window, line, approved, changed, expected):
     else:
         assert not events
         window.activate.assert_not_called()
+
+
+@pytest.mark.parametrize("line,verb", [
+    ("click 50 90 right", "click"), ("double 50 90", "double"),
+    ("scroll 50 90 0 -120", "scroll"), ("drag 50 90 300 200", "drag"),
+    ("move 50 90", "move"),
+])
+def test_dexter_gestures(line, verb):
+    from freefall.act.windows_dexter import translate
+    cmd = translate(line, (-104, -10, 648, 514), (-100, 20, 640, 480))
+    assert cmd.verb == verb
+    if verb == "drag":
+        assert cmd.args == dict(x1=46, y1=60, x2=296, y2=170)
+    else:
+        assert (cmd.args["x"], cmd.args["y"]) == (46, 60)
+
+
+@pytest.mark.parametrize("line", ["drag 50 90 0 0", "scroll 50 90 0 900",
+                                  "click 50 90\npress enter", "move 0 10"])
+def test_dexter_refuses_invalid_gestures(line):
+    from freefall.act.windows_dexter import translate
+    with pytest.raises(ValueError):
+        translate(line, (-104, -10, 648, 514), (-100, 20, 640, 480))
+
+
+def test_dexter_child_keeps_username_without_inheriting_credentials(monkeypatch, tmp_path):
+    from freefall.point.windows_runtime import Runtime
+    monkeypatch.setenv("SystemRoot", "C:/Windows")
+    monkeypatch.setenv("USERNAME", "fixture")
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    monkeypatch.setenv("PYTHONPATH", "untrusted")
+    env = Runtime(tmp_path, tmp_path).environment()
+    assert env["USERNAME"] == "fixture"
+    assert "OPENAI_API_KEY" not in env and "PYTHONPATH" not in env

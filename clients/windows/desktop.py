@@ -17,6 +17,7 @@ from freefall.server import Hub
 from freefall.audio import whisper_cli
 from freefall.act.windows_live import run_once
 from freefall.point.dexter import DexterPointer, probe
+from freefall.point.windows_runtime import Runtime
 from freefall.act.windows_dexter import snapshot
 
 FROZEN = getattr(sys, "frozen", False)
@@ -153,6 +154,7 @@ async def desktop(check_ui=False):
     # Resolve the Win32 entry point during the installed UI smoke test too.
     read_key_state = win32api.GetAsyncKeyState
     escape_key = win32con.VK_ESCAPE
+    runtime = Runtime(ROOT / "dexter", Path(os.environ["LOCALAPPDATA"]) / "FreefallPreview/dx")
     root = tk.Tk()
     root.title("Freefall   /   Windows preview")
     root.minsize(740, 645)
@@ -170,7 +172,7 @@ async def desktop(check_ui=False):
     source.grid(row=3, sticky="ew", pady=5)
     sources = []
     use_dexter = tk.BooleanVar(value=False)
-    dexter = ttk.Checkbutton(panel, text="Dexter-1 pro kliknutí a náhled", variable=use_dexter)
+    dexter = ttk.Checkbutton(panel, text="Dexter-1 pro ovládání myši", variable=use_dexter)
     dexter.grid(row=4, sticky="w", pady=(2, 10))
     hint = ttk.Label(panel)
     hint.grid(row=4, column=1, pady=(2, 10))
@@ -179,7 +181,7 @@ async def desktop(check_ui=False):
         allowed = 0 <= source.current() < len(sources) and private_window(sources[source.current()])
         if not task:
             live.configure(state="normal" if allowed else "disabled")
-        ready = allowed and not model.get().strip().startswith("fake:")
+        ready = allowed
         if not ready:
             use_dexter.set(False)
         dexter.configure(state="normal" if ready else "disabled")
@@ -296,19 +298,44 @@ async def desktop(check_ui=False):
             f"Okno: {verdict.reason}\n\n{command.raw}\n\nPovolit tuto jedinou akci? Může změnit data nebo odeslat obsah. Nepoužívejte pro hesla. Pohyb myši nebo stisk klávesy akci přeruší.",
             default="no", icon="warning")
 
+    def allow_setup():
+        if runtime.process or os.getenv("FREEFALL_DEXTER_KEY") or runtime.python.exists():
+            return True
+        return messagebox.askyesno("Příprava Dexter-1",
+            "Freefall stáhne Python, knihovny CUDA a model Dexter-1 z internetu (několik GB). Vyžaduje grafiku NVIDIA a aktuální ovladač. Pokračovat?", default="no")
+
     async def perform(src, text, dexter_click):
         try:
             if dexter_click:
-                key = Config().api_key("dexter")
-                await asyncio.wait_for(probe(DEXTER_URL, key), 5)
+                steps = re.split(r"\s+potom\s+|;", text, flags=re.I)
+                if len(steps) > 5 or any(not step.strip() for step in steps):
+                    raise ValueError("Zadejte jeden až pět pokynů oddělených slovem potom.")
+                key = await runtime.ensure(status.set)
                 pointer = DexterPointer(DEXTER_URL, key=key)
-                report(await run_once(src, text, consent, pointer=pointer,
-                                      capture=lambda: snapshot(CLIENT, src)))
+                for index, step in enumerate(steps, 1):
+                    status.set(f"Dexter-1  /  Snímám vybrané okno  /  Krok {index} z {len(steps)}")
+                    approved = False
+
+                    async def review(command, verdict):
+                        nonlocal approved
+                        approved = await consent(command, verdict)
+                        return approved
+
+                    result = await run_once(src, step.strip(), review, pointer=pointer,
+                                            capture=lambda: snapshot(CLIENT, src))
+                    report(result)
+                    if not approved:
+                        break
+                    if index < len(steps):
+                        await asyncio.sleep(.5)
+                        if not messagebox.askyesno("Další krok",
+                                f"Ověřte výsledek předchozího kroku. Pokračovat a znovu snímat okno?\n\n{steps[index]}", default="no"):
+                            break
             else:
                 report(await run_once(src, text, consent))
         except asyncio.CancelledError:
             report("Akce zastavena.")
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, RuntimeError) as exc:
             report(str(exc))
         except Exception:
             report("Vstup se nezdařil. Ověřte cílové okno a jeho oprávnění.")
@@ -323,7 +350,9 @@ async def desktop(check_ui=False):
                 report("Zadejte povel.")
                 return
             if use_dexter.get():
-                if not messagebox.askyesno("Dexter-1", f"Odeslat snímek vybraného okna a pokyn na {DEXTER_URL}? Snímek může obsahovat citlivé údaje. Před jedním levým kliknutím požádám o další potvrzení.\n\n{text}", default="no"):
+                if not allow_setup():
+                    return
+                if not messagebox.askyesno("Dexter-1", f"Odeslat snímek vybraného okna a pokyn na {DEXTER_URL}? Snímek může obsahovat citlivé údaje. Každé gesto vyžaduje další potvrzení.\n\n{text}", default="no"):
                     return
                 launch(perform(src, text, True), "Dexter-1  /  Snímání vybraného okna  /  Dvakrát Esc zastaví úlohu")
             else:
@@ -357,7 +386,17 @@ async def desktop(check_ui=False):
                     result = "Review the transcript before starting a dry run."
             else:
                 with tempfile.TemporaryDirectory() as directory:
-                    result = await request(src, name, text, directory, dexter=pointer)
+                    managed = pointer and not os.getenv("FREEFALL_DEXTER_KEY")
+                    if pointer:
+                        key = await runtime.ensure(status.set)
+                        status.set("Náhled AI  /  Snímání vybraného okna")
+                        if managed:
+                            os.environ["FREEFALL_DEXTER_KEY"] = key
+                    try:
+                        result = await request(src, name, text, directory, dexter=pointer)
+                    finally:
+                        if managed:
+                            os.environ.pop("FREEFALL_DEXTER_KEY", None)
         except asyncio.CancelledError:
             result = "Stopped."
         except RuntimeError as exc:
@@ -393,6 +432,8 @@ async def desktop(check_ui=False):
         pointer = use_dexter.get()
         disclosure = ""
         if pointer:
+            if not allow_setup():
+                return
             label += " + Dexter-1"
             disclosure = f"\n\nDexter at {DEXTER_URL} receives the selected window images and pointer instructions when the planner requests a point step."
         if src != "fixture" or name != "fake:demo":
@@ -411,7 +452,9 @@ async def desktop(check_ui=False):
         closing = True
         cancel()
 
-    ttk.Label(panel, text="Příklady: klikni na 200 150   /   roluj dolů   /   stiskni Enter   /   napiš Ahoj").grid(
+    local_examples = "Příklady: klikni na 200 150   /   roluj dolů   /   stiskni Enter   /   napiš Ahoj"
+    examples = tk.StringVar(value=local_examples)
+    ttk.Label(panel, textvariable=examples).grid(
         row=9, columnspan=2, sticky="w", pady=(0, 10))
     has_model = whisper_cli.model_path().exists()
     voice = ttk.Button(panel, text="Podržet a mluvit česky (Whisper.cpp)" if has_model else "Stáhnout český přepis (Whisper.cpp, 488 MB)")
@@ -420,8 +463,12 @@ async def desktop(check_ui=False):
     voice.bind("<KeyPress-space>", speak)
     voice.bind("<KeyRelease-space>", lambda event: released.set())
     live = ttk.Button(panel, text="Provést jednou", command=execute, state="disabled")
-    use_dexter.trace_add("write", lambda *_: live.configure(
-        text="Kliknout přes Dexter" if use_dexter.get() else "Provést jednou"))
+    def show_mode(*_):
+        live.configure(text="Ovládat přes Dexter" if use_dexter.get() else "Provést jednou")
+        examples.set("Příklad: Klikni na Hledat, potom roluj dolů. Každý krok potvrdíte zvlášť."
+                     if use_dexter.get() else local_examples)
+
+    use_dexter.trace_add("write", show_mode)
     live.grid(row=10, column=1, padx=(14, 0), sticky="ew", ipady=4)
     begin = ttk.Button(panel, text="Náhled AI bez ovládání", command=start)
     begin.grid(row=11, sticky="ew", pady=7)
@@ -471,6 +518,7 @@ async def desktop(check_ui=False):
             for widget in controls:
                 widget.configure(state="readonly" if widget == source else "normal")
             update_pointer()
+    await runtime.close()
     root.destroy()
 
 

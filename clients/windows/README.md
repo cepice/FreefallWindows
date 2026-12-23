@@ -57,7 +57,7 @@ během delšího psaní. Ověřte také uvolnění kláves a tlačítek po přer
 The foreground input backend and takeover hooks adapt
 [Voice-control-agent](https://github.com/aievolutionpl/Voice-control-agent/tree/d47f739726886bae0af94bb2b7d3a8c1eccf2a59)
 under the shared MIT license. The installer bundles whisper.cpp b5907.
-The AI preview stays simulated. Direct Dexter clicks use the separate confirmation path below.
+The AI preview stays simulated. Direct Dexter clicks use the confirmation path below.
 
 ## Scope and privacy
 
@@ -92,51 +92,36 @@ using the absolute path to the venv's freefall.exe if needed. The desktop previe
 MCP listener or external control endpoint. MCP tools requiring a persistent controllable
 session cannot drive this preview. See the repository README for HTTP bearer authentication.
 
-## Dexter-1 for visual targeting
+## Dexter-1 ve Windows
 
-The Windows preview connects to a separately installed [Dexter-1 server](https://github.com/Steelman-Labs/dexter)
-on `ws://127.0.0.1:8770/ws` using protocol 106. Model weights and the CUDA runtime
-are separate from the Freefall installer. For Windows x64 with a compatible NVIDIA
-GPU, current drivers, Git and uv, run these PowerShell commands in a new directory.
-The pinned upstream revision uses Python 3.13 and downloads the weights on first start.
+Instalátor obsahuje [server Dexter](https://github.com/Steelman-Labs/dexter/tree/e601c576979f406df875362d590eb13ac3eb3ffe)
+a správce balíčků uv. Na Windows x64 potřebujete podporovanou grafiku NVIDIA
+s ovladačem pro CUDA 12.8. Při prvním použití potvrďte stažení několika GB
+z internetu. Aplikace sama připraví Python 3.13, knihovny podle uv.lock
+a [model Dexter-1](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B/tree/af3ca1d275c6dbde87c8848fa14e76214d22e91e).
+Whisper se stahuje samostatně tlačítkem v aplikaci. Lokální české povely
+bez Dexteru fungují i bez NVIDIA.
 
-```powershell
-git clone https://github.com/Steelman-Labs/dexter.git
-Set-Location dexter
-git checkout e601c576979f406df875362d590eb13ac3eb3ffe
-Set-Location src/server
-uv sync
-uv run dexter-server serve --host 127.0.0.1 --port 8770 --device cuda:0
-```
+1. Vyberte zkušební okno, zaškrtněte **Dexter-1 pro ovládání myši** a napište
+   nebo nadiktujte pokyn. Pro více kroků použijte slovo „potom“ nebo středník.
+   Limit je pět kroků. Přesnost českých pokynů v modelu není ověřená.
+2. Zvolte **Ovládat přes Dexter** a potvrďte sdílení obrazu s místním serverem.
+   Každý krok používá nový snímek vybraného okna. Server navrhuje přesun,
+   kliknutí, dvojklik, pravé kliknutí, přetažení nebo svislé rolování.
+3. Zkontrolujte cíl, souřadnice i gesto. Odmítnutí ukončí postup.
+   Změny snímku včetně animace mohou akci zrušit. Po kontrole se obsah
+   ještě může změnit. Před dalším krokem sami ověřte předchozí výsledek.
+   Klávesnici ovládají samostatné místní povely s vypnutým Dexterem.
 
-For bearer authentication set DEXTER_SERVER_KEY for the server and FREEFALL_DEXTER_KEY
-for the launcher to the same private value before starting them. Only use a trusted
-local server. No external Dexter URL is accepted in the Windows GUI.
-
-1. Select one application window and a vision-capable planning model. The offline demo
-   and full-display capture disable Dexter.
-2. Select **Dexter-1 pro kliknutí a náhled**. For a test with a disposable window,
-   enter `Use point to locate and click the Apply button` and start a dry run.
-3. Review the disclosure. Freefall checks the server before capture. The check sends
-   configuration only. A failed check ends the request. A successful connection
-   alone does not mean the planner called Dexter.
-4. When the planner issues a point command, Dexter receives the instruction and
-   images of the selected window. The planning model also receives images and
-   may be remote. Select a local vision planner for local processing.
-   All actions remain simulated.
-
-### Confirm one real Dexter click
-
-Choose a disposable window, check **Dexter-1 pro kliknutí a náhled** and dictate
-or type a target instruction. **Kliknout přes Dexter** asks before sending the
-instruction and selected window image directly to the configured local server.
-No planner is called. Only a single left click inside the client area is eligible.
-Review the window, PID and proposed client coordinates. Decline if unsure.
-A second local capture must match before activation. Animations can cancel a click.
-Content may still change after the check. Keep sensitive windows closed.
-Uncheck Dexter to use the local keyboard and mouse grammar.
+Server běží na 127.0.0.1:8770 s dočasným klíčem do zavření aplikace.
+Pro vlastní server nastavte jeho DEXTER_SERVER_KEY a stejný FREEFALL_DEXTER_KEY
+v prostředí Freefallu. Tím vypnete automatické spuštění. Pro odebrání stažených
+závislostí po ukončení aplikace smažte `%LOCALAPPDATA%\FreefallPreview\dx`.
+Náhled AI může sdílet snímky také se zvoleným plánovačem a neprovádí vstup.
 
 On an isolated Windows test desktop after packaging, run
 `python clients/windows/fixture_check.py --isolated-desktop`. This opens a
-disposable child, checks received input, interrupts typing with Escape and sends two synthetic Escape presses
-to test the hook. It does not exercise a physical keyboard or microphone.
+disposable child, checks received input, interrupts typing with Escape and sends
+two synthetic Escape presses to test the hook. It does not exercise a physical
+keyboard or microphone. CI also installs Dexter dependencies and imports the
+server. GPU inference and interactive Windows 10 and 11 still need validation.

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dexter_server.config import MODEL_REPO
 from dexter_server.runner import require_model_dir
-from dexter_server.server import load_runner, read_key, serve_until_stopped
+from dexter_server.server import load_runner, read_key, SessionServer
 from huggingface_hub import snapshot_download
 import torch
 
@@ -22,4 +22,8 @@ if __name__ == "__main__":
         sys.exit(3)
     path = snapshot_download(repo_id=MODEL_REPO, revision=REVISION)
     runner = load_runner(require_model_dir(Path(path)), "cuda:0")
-    asyncio.run(serve_until_stopped(runner, key, "127.0.0.1", 8770))
+    async def serve():
+        server = SessionServer(runner, key)
+        await server.run("127.0.0.1", 8770, lambda: print("READY", flush=True))
+
+    asyncio.run(serve())
