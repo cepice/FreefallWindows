@@ -75,14 +75,20 @@ class Window:
             _, _, width, height = self.gui.GetClientRect(hwnd)
         return x, y, width, height
 
-    def check(self, keyboard):
+    def check(self, keyboard, *, dragging=False):
         hwnd = self.target.hwnd
         if self.geometry() != self.bounds or self.user.GetForegroundWindow() != hwnd:
             raise OSError("Okno se změnilo nebo není v popředí.")
         info = _GuiThreadInfo(cbSize=C.sizeof(_GuiThreadInfo))
         if (not self.user.GetGUIThreadInfo(0, C.byref(info)) or info.active != hwnd
-                or info.capture or info.menu or info.moveSize):
+                or info.menu or info.moveSize):
             raise OSError("Nelze ověřit aktivní okno.")
+        if info.capture:
+            pid = C.c_uint32()
+            if (not dragging or self.user.GetAncestor(info.capture, 2) != hwnd
+                    or not self.user.GetWindowThreadProcessId(info.capture, C.byref(pid))
+                    or pid.value != self.target.pid):
+                raise OSError("Jiné okno převzalo myš.")
         if keyboard:
             pid = C.c_uint32()
             if (not info.focus or self.user.GetAncestor(info.focus, 2) != hwnd
@@ -126,7 +132,7 @@ async def run_once(source, text, confirm, *, pointer=None, capture=None):
         return "Zrušeno. Žádný vstup nebyl odeslán."
 
     if pointer is not None and await capture() != shot:
-        raise OSError("Obsah nebo poloha okna se změnily. Kliknutí zrušeno.")
+        raise OSError("Obsah nebo poloha okna se změnily. Akce zrušena.")
 
     kill = KillSwitch()
     monitor = UserInputMonitor(kill, on_user_input=lambda _: kill.trigger("Převzali jste ovládání."))
@@ -135,7 +141,10 @@ async def run_once(source, text, confirm, *, pointer=None, capture=None):
     def check():
         if kill.stopped or monitor.error:
             raise OSError("Ovládání zastaveno.")
-        window.check(keyboard)
+        if command.verb == "drag" and executor.held.button:
+            window.check(False, dragging=True)
+        else:
+            window.check(keyboard)
 
     frame = Frame(b"", width, height, 0, display=DisplayGeometry(0, x, y, width, height, 1))
     backend = GuardedBackend(window.target, check)

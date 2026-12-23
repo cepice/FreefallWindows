@@ -6,7 +6,7 @@ import subprocess
 from dataclasses import dataclass
 
 from ..types import Frame
-from .czech import parse_czech
+from ..commands import Command
 
 
 @dataclass(frozen=True)
@@ -33,26 +33,55 @@ async def snapshot(client, source):
     return Snapshot(struct.unpack("<4i", data[:16]), data[16:])
 
 
+def translate(line, rect, bounds):
+    """Only allow gestures emitted by the Dexter lane inside this client area."""
+    left, top, width, height = rect
+    x, y, w, h = bounds
+
+    def point(a, b):
+        px, py = int(a), int(b)
+        cx, cy = left + px - x, top + py - y
+        if not (0 <= px < width and 0 <= py < height and 0 <= cx < w and 0 <= cy < h):
+            raise ValueError("Bod leží mimo pracovní oblast okna.")
+        return cx, cy
+
+    if m := re.fullmatch(r"drag (\d{1,5}) (\d{1,5}) (\d{1,5}) (\d{1,5})", line):
+        a, b = point(m[1], m[2])
+        c, d = point(m[3], m[4])
+        return Command("drag", dict(x1=a, y1=b, x2=c, y2=d), f"Přetáhnout z {a}, {b} na {c}, {d}")
+    if m := re.fullmatch(r"scroll (\d{1,5}) (\d{1,5}) 0 (-?\d{1,3})", line):
+        a, b = point(m[1], m[2])
+        dy = int(m[3])
+        if 0 < abs(dy) <= 480:
+            return Command("scroll", dict(x=a, y=b, dx=0, dy=dy),
+                           f"Rolovat {'dolů' if dy > 0 else 'nahoru'} o {abs(dy)} px v bodě {a}, {b}")
+    if m := re.fullmatch(r"(move|double|click) (\d{1,5}) (\d{1,5})( right)?", line):
+        a, b = point(m[2], m[3])
+        label = {"move": "Přesun kurzoru", "double": "Dvojklik", "click": "Levé kliknutí",
+                 "click right": "Pravé kliknutí"}.get(m[1] + (m[4] or ""))
+        if label:
+            return Command(m[1], dict(x=a, y=b, button="right" if m[4] else "left"),
+                           f"{label} na bod {a}, {b} v okně")
+    raise ValueError("Dexter vrátil nepodporované gesto.")
+
+
 async def propose(pointer, text, shot, bounds):
-    clicks = []
+    actions = []
+    moves = []
 
     async def collect(line):
-        if re.fullmatch(r"move [0-9]+ [0-9]+", line):
-            return True  # purely virtual motion
-        match = re.fullmatch(r"click ([0-9]+) ([0-9]+)", line)
-        if not match or clicks:
+        if actions:
             return False
-        clicks.append(tuple(map(int, match.groups())))
+        if re.fullmatch(r"move [0-9]+ [0-9]+", line):
+            moves[:] = [line]
+        else:
+            actions.append(line)
         return True
 
     result = await asyncio.wait_for(pointer.point(
         text, frames=shot, dispatch=collect, stop_after_press=True), 60)
-    if result.status != "pressed" or len(clicks) != 1:
-        raise ValueError("Dexter nenavrhl jedno levé kliknutí. Nic se neprovedlo.")
-    px, py = clicks[0]
-    left, top, width, height = shot.rect
-    x, y, w, h = bounds
-    if not (0 <= px < width and 0 <= py < height):
-        raise ValueError("Bod leží mimo snímek.")
-    # WGC includes non-client chrome. Never allow title bar or border clicks.
-    return parse_czech(f"klikni na {left + px - x} {top + py - y}", w, h)
+    if result.status == "pressed" and actions:
+        return translate(actions[0], shot.rect, bounds)
+    if result.status == "done" and moves and not actions:
+        return translate(moves[-1], shot.rect, bounds)
+    raise ValueError("Dexter nenavrhl bezpečné gesto.")
