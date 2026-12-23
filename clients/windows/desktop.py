@@ -486,12 +486,57 @@ async def desktop(check_ui=False):
             released.set()
 
     root.bind("<FocusOut>", lambda event: root.after_idle(check_focus))
-    controls = (begin, source, model, prompt, reload_btn, save, talk, dexter, live, voice)
+    async def diagnostics():
+        from freefall.windows_diagnostics import Report, run as run_tests
+        results = Report()
+        folder = Path(os.environ["LOCALAPPDATA"]) / "FreefallPreview" / "Reports"
+        launcher = [sys.executable] if FROZEN else [sys.executable, __file__]
+
+        def ask(question):
+            report(results.text())
+            return messagebox.askyesno("Diagnostika Freefall", question, default="no")
+
+        try:
+            await run_tests(results, ROOT, launcher, runtime, status.set, ask)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            try:
+                results.save(folder)
+                note = "Report uložen do %LOCALAPPDATA%\\FreefallPreview\\Reports"
+                show_reports.configure(state="normal")
+            except OSError:
+                note = "Uložení selhalo. Zkopírujte výsledky z tohoto okna."
+            report(note + "\n" + results.text())
+            if whisper_cli.model_path().exists():
+                voice.configure(text="Podržet a mluvit česky (Whisper.cpp)")
+
+    diagnostic = ttk.Button(panel, text="Diagnostika", command=lambda: launch(
+        diagnostics(), "Diagnostika  /  Zjišťuji verzi Windows a grafiku"))
+    diagnostic.grid(row=12, column=1, padx=(14, 0), sticky="ew")
+
+    def open_reports():
+        try:
+            os.startfile(str(Path(os.environ["LOCALAPPDATA"]) / "FreefallPreview" / "Reports"))
+        except OSError:
+            messagebox.showerror("Diagnostika", "Složku s reporty nelze otevřít.")
+
+    show_reports = ttk.Button(panel, text="Otevřít reporty", command=open_reports,
+                              state="normal" if (Path(os.environ["LOCALAPPDATA"]) / "FreefallPreview/Reports").is_dir() else "disabled")
+    show_reports.grid(row=14, column=1, sticky="e", pady=(6, 0))
+    controls = (diagnostic, begin, source, model, prompt, reload_btn, save, talk, dexter, live, voice)
     root.protocol("WM_DELETE_WINDOW", close)
     if check_ui:
         from freefall.act import windows_monitor, windows
         windows_monitor._api()
         windows._user32()
+        from freefall.windows_diagnostics import Report, run as run_tests
+        results = Report()
+        await run_tests(results, ROOT, [], runtime, status.set, lambda _: False)
+        if not results.rows["Windows"].startswith("OK"):
+            raise RuntimeError("Windows detection failed")
+        with tempfile.TemporaryDirectory() as test_dir:
+            results.save(Path(test_dir))
         root.withdraw()
         root.update_idletasks()
         root.destroy()
@@ -523,7 +568,10 @@ async def desktop(check_ui=False):
 
 
 if __name__ == "__main__":
-    if "--smoke" in sys.argv:
+    if sys.argv[1:] == ["--diagnostic-window"]:
+        from freefall.diagnostic_input import child
+        child()
+    elif "--smoke" in sys.argv:
         try:
             if FROZEN:
                 asyncio.run(desktop(check_ui=True))
