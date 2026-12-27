@@ -6,6 +6,7 @@ Dev tool only (needs Pillow). Crops the regions of mock-final-1440-light.png
 that show each component and pairs them with the screenshots from
 scripts/ui-shots.sh.
 """
+import argparse
 import sys
 from pathlib import Path
 
@@ -27,13 +28,15 @@ def fit(img, h):
     return img.resize((max(1, int(img.width * h / img.height)), h), Image.LANCZOS)
 
 
-def main(mock_dir, shots_dir, out_dir):
+def main(mock_dir, shots_dir, out_dir, strict=False):
+    missing = []
     mock = Image.open(Path(mock_dir) / "mock-final-1440-light.png").convert("RGB")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     for name, box, shot in PAIRS:
         p = Path(shots_dir) / shot
-        if not p.exists():
+        if not p.is_file():
+            missing.append(shot)
             continue
         left = fit(mock.crop(box), 560)
         right = fit(Image.open(p).convert("RGB"), 560)
@@ -46,6 +49,17 @@ def main(mock_dir, shots_dir, out_dir):
         canvas.save(out / f"compare-{name}.png")
         print(out / f"compare-{name}.png")
 
+    print(f"Compared {len(PAIRS) - len(missing)}/{len(PAIRS)} screenshots.")
+    if missing:
+        print("Missing screenshots: " + ", ".join(missing), file=sys.stderr)
+        if strict or len(missing) == len(PAIRS):
+            raise SystemExit(1)
+
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mock_dir")
+    parser.add_argument("shots_dir")
+    parser.add_argument("out_dir")
+    parser.add_argument("--strict", action="store_true", help="Fail if any screenshot is missing")
+    main(**vars(parser.parse_args()))
