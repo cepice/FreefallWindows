@@ -1,5 +1,6 @@
 """A failed bench client start must not leak the log file or the child."""
 import asyncio
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,8 +15,7 @@ class _Hub:
 
 def test_client_up_closes_the_log_and_reaps_the_child_when_it_never_connects(tmp_path, monkeypatch):
     fake = tmp_path / "freefall"
-    fake.write_text("#!/bin/sh\nexit 3\n")
-    fake.chmod(0o755)
+    fake.write_text("raise SystemExit(3)\n", encoding="utf-8")
     bench = Bench(Config(), freefall=fake, fixture=tmp_path, out_dir=tmp_path)
     bench.hub = _Hub()
 
@@ -33,7 +33,7 @@ def test_client_up_closes_the_log_and_reaps_the_child_when_it_never_connects(tmp
     real_exec = asyncio.create_subprocess_exec
 
     async def tracking_exec(*args, **kwargs):
-        proc = await real_exec(*args, **kwargs)
+        proc = await real_exec(sys.executable, *args, **kwargs)
         procs.append(proc)
         return proc
 

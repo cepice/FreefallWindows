@@ -7,11 +7,9 @@ test plays the client.
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from tempfile import TemporaryDirectory
 
 import pytest
-from websockets.asyncio.client import unix_connect
-from websockets.asyncio.server import unix_serve
+from ws_test_server import socket_dir, ws_connection
 
 from freefall.brain.prompt import build_context, system_prompt
 from freefall.commands import Command, LineParser, Rejected, describe_command, parse_line
@@ -194,9 +192,9 @@ def test_risk_question_marks_element_text_as_untrusted():
 @asynccontextmanager
 async def client(mode="background", target="FixtureApp", decider="local", script=None, monkeypatch=None, modes=None):
     hub = Hub(Config(provider="fake", decider=decider, stt="fake:search"))
-    with TemporaryDirectory(dir="/tmp") as tmp:
+    with socket_dir() as tmp:
         path = tmp + "/ws"
-        async with unix_serve(hub.websocket, path), unix_connect(path, uri="ws://localhost/v1/session") as ws:
+        async with ws_connection(hub.websocket, path) as ws:
             create = dict(mode=mode, modes=modes or ["dry-run", "background", "drive", mode])
             if target:
                 create["target_app"] = target
