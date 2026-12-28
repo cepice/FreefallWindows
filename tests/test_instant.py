@@ -8,12 +8,10 @@ import statistics
 import time
 from contextlib import asynccontextmanager
 from io import BytesIO
-from tempfile import TemporaryDirectory
 
 import pytest
 from PIL import Image
-from websockets.asyncio.client import unix_connect
-from websockets.asyncio.server import unix_serve
+from ws_test_server import socket_dir, ws_connection
 
 from freefall import instant
 from freefall.commands import Command, Rejected, parse_line
@@ -208,9 +206,9 @@ async def client(mode="dry-run", **cfg):
     # not need either.
     config = Config(**{"provider": "openai:gpt-6-luna", "decider": "openai:gpt-6-luna", "stt": "fake:search", **cfg})
     hub = Hub(config)
-    with TemporaryDirectory(dir="/tmp") as tmp:
+    with socket_dir() as tmp:
         path = tmp + "/ws"
-        async with unix_serve(hub.websocket, path), unix_connect(path, uri="ws://localhost/v1/session") as ws:
+        async with ws_connection(hub.websocket, path) as ws:
             await send(
                 ws, "session.create", mode=mode, modes=["dry-run", "background", "drive"], drive_consent=True,
                 displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[100, 50])],
@@ -235,11 +233,14 @@ def test_done_check_scroll_down_text_to_posted_event_under_50_ms_no_network(monk
     client and acknowledged, under 50 ms, with zero network calls."""
     for name in ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    net = NoNetwork(monkeypatch)
+    net = None
     to_command, to_ack = [], []
 
     async def run():
+        nonlocal net
         async with client("dry-run") as (ws, s):
+            # The Windows fixture itself opens a local TCP connection.
+            net = NoNetwork(monkeypatch)
             for i in range(7):
                 t0 = time.perf_counter()
                 await send(ws, "input.text.append", text="scroll down")
@@ -263,10 +264,9 @@ def test_done_check_scroll_down_text_to_posted_event_under_50_ms_no_network(monk
 
 
 def test_instant_runs_through_gate_and_mode(monkeypatch):
-    NoNetwork(monkeypatch)
-
     async def run():
         async with client("background") as (ws, s):
+            NoNetwork(monkeypatch)
             await send(ws, "input.text.append", text="next tab")
             safety = await until(ws, "computer.safety.finished")
             assert safety["outcome"] == "allow"  # control+tab is a safe navigation combo
@@ -289,10 +289,9 @@ def test_instant_runs_through_gate_and_mode(monkeypatch):
 
 
 def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
-    NoNetwork(monkeypatch)
-
     async def run():
         async with client("drive") as (ws, s):
+            NoNetwork(monkeypatch)
             await send(ws, "input.text.append", text="scroll down 2", pointer=dict(x=110, y=60))
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "scroll 20 20 0 240" and c["mode"] == "drive"
@@ -329,10 +328,9 @@ def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
 
 def test_spoken_click_lands_at_the_pointer_from_push_to_talk(monkeypatch):
     """Voice: synthesized PCM and a fake recognizer, never the microphone."""
-    NoNetwork(monkeypatch)
-
     async def run():
         async with client("dry-run", stt="fake:click") as (ws, s):
+            NoNetwork(monkeypatch)
             await ws.send(HEADER.pack(2, 0, 1) + bytes(4800))
             await send(ws, "input.audio.end", pointer=dict(x=132, y=74))
             c = (await until(ws, "computer.commands"))["cmds"][0]
